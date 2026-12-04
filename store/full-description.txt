@@ -1,0 +1,45 @@
+TVControl turns your Android phone into a remote for the TVs in your home. Android TV, Google TV, LG webOS, Samsung Tizen and Roku: one app, one clean remote, no ads and no account.
+
+ONE REMOTE FOR EVERY TV
+• Android TV and Google TV: pair once with the code shown on your TV.
+• LG webOS (including webOS Hub TVs) and Samsung Tizen (2016 and later): accept the request on your TV.
+• Roku TVs and players: connect right away, no pairing.
+TVControl finds TVs on your Wi-Fi by itself, or you can add one by its IP address. Save as many TVs as you like and switch between them in a tap. If your TV gets a new address, TVControl finds it again without pairing.
+
+NAVIGATE YOUR WAY
+• Classic D-pad, or a touchpad you swipe on.
+• Hold any direction, volume or channel button to keep going.
+• Back, Home, power, volume, channels, Mute and Source.
+• Use your phone's own volume keys to change the TV's volume.
+
+YOUR APPS, ONE TAP AWAY
+• Up to eight app shortcuts for each TV, with real app logos.
+• Type an app's name and pick it from the suggestions. LG, Samsung and Roku TVs suggest the apps they actually have.
+• Use your own picture for any shortcut, and drag to reorder.
+
+TYPE AND TALK
+• Type on your TV with your phone's keyboard. No more picking letters with arrow keys.
+• Voice search with your phone's microphone on Android TV and Google TV.
+
+MAKE IT YOURS
+• Turn volume, channels, Mute, Source, shortcuts, the mic and the D-pad/touchpad switch on or off.
+• Each TV keeps its own layout.
+• The remote always fits on one screen. It never scrolls, and it shrinks to fit small phones, landscape and split screen.
+
+PRIVATE BY DESIGN
+• No account, no sign-in, no ads, no analytics.
+• TVControl talks to your TVs directly over your home network. Nothing goes through our servers.
+• Voice search only records after you tap the mic, and the audio goes straight to your TV.
+
+FREE, WITH OPTIONAL SUPPORT
+Every feature is free for everyone. A small banner asks for support, and you can close it any time. If you like the app, an optional one-time purchase removes the banner for good and helps keep TVControl improving. It never unlocks or hides a feature.
+
+GOOD TO KNOW
+• Your phone and TV must be on the same Wi-Fi network.
+• Voice search works with Android TV and Google TV only.
+• Roku sticks and boxes can't control the TV's power, volume or inputs, so those buttons are hidden for them.
+• Buttons a TV can't use are hidden automatically.
+
+Questions or problems? Email support@juropolis.me with your TV's brand and model.
+
+TVControl is an independent app and isn't affiliated with or endorsed by Google, LG, Samsung, Roku or any streaming service. Their names and logos belong to their owners.

@@ -1,0 +1,43 @@
+# Gradle and Kotlin
+.gradle/
+.kotlin/
+build/
+/app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local SDK path and signing settings
+local.properties
+keystore.properties
+signing.properties
+
+# Keys and keystores
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+
+# Secrets and service configs
+.env
+.env.*
+google-services.json
+
+# Build artifacts
+*.apk
+*.aab
+*.idsig
+*.ap_
+output-metadata.json
+
+# IDE and editor files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Logs and temp files
+*.log
+*.tmp
+*.hprof
