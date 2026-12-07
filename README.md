@@ -209,12 +209,12 @@ If you like the app, a **one-time support purchase** through Google Play removes
 - Your saved TVs, layouts and shortcuts stay on your phone.
 - Purchases are handled by Google Play.
 
-Read the full [privacy policy](https://juropolis.me/tvcontrol/privacy/).
+Read the full [privacy policy](tvcontrol.tech/privacy/).
 
 ## Contact
 
 - Email: [support@juropolis.me](mailto:support@juropolis.me)
-- Website: [juropolis.me/tvcontrol](https://juropolis.me/tvcontrol/)
+- Website: [tvcontrol.tech](https://tvcontrol.tech/)
 
 ## License
 
