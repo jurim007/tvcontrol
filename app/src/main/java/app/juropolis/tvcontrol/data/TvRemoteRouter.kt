@@ -285,11 +285,14 @@ class TvRemoteRouter(context: Context) : RemoteController {
             val samsung = async { SamsungRemoteController.readDeviceInfo(host) != null }
             val roku = async { RokuRemoteController.readDeviceInfo(host) != null }
             val webos = async { isPortOpen(host, TvDevice.WEBOS_PORT) }
+            // Some Samsung TVs keep their info API closed but still take remote connections.
+            val samsungRemote = async { isPortOpen(host, TvDevice.SAMSUNG_PORT) }
             when {
                 android.await() -> TvPlatform.ANDROID_TV
                 samsung.await() -> TvPlatform.SAMSUNG
                 roku.await() -> TvPlatform.ROKU
                 webos.await() -> TvPlatform.WEBOS
+                samsungRemote.await() -> TvPlatform.SAMSUNG
                 else -> TvPlatform.ANDROID_TV
             }
         }

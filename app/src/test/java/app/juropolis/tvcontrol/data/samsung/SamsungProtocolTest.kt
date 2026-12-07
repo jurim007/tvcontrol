@@ -130,6 +130,23 @@ class SamsungProtocolTest {
     }
 
     @Test
+    fun samsungTvsAreFoundThroughAnyOfTheirSsdpServices() {
+        // Newer models may not list the remote receiver, but still list the renderer.
+        val renderer = "HTTP/1.1 200 OK\r\nLOCATION: http://192.168.1.20:9197/dmr\r\n" +
+            "SERVER: SHP, UPnP/1.0, Samsung UPnP SDK/1.0\r\n" +
+            "ST: urn:schemas-upnp-org:service:RenderingControl:1\r\n" +
+            "USN: uuid:abcd::urn:schemas-upnp-org:service:RenderingControl:1\r\n\r\n"
+        val headers = SsdpDiscovery.parseResponse(renderer, SamsungRemoteController.SEARCH_TARGETS)
+        assertEquals("http://192.168.1.20:9197/dmr", headers?.get("LOCATION"))
+        assertTrue(SamsungRemoteController.isSamsungReply(headers!!))
+
+        val sonos = "HTTP/1.1 200 OK\r\nSERVER: Linux UPnP/1.0 Sonos/80.1\r\n" +
+            "ST: urn:schemas-upnp-org:service:RenderingControl:1\r\n\r\n"
+        assertFalse(SamsungRemoteController.isSamsungReply(SsdpDiscovery.parseResponse(sonos, SamsungRemoteController.SEARCH_TARGETS)!!))
+        assertNull(SsdpDiscovery.parseResponse(renderer, listOf("roku:ecp", "urn:lge-com:service:webos-second-screen:1")))
+    }
+
+    @Test
     fun samsungAppsAreMatchedByTitleWithoutHardcodedIds() {
         val installed = listOf(
             TvInstalledApp("app-tv-plus", "Samsung TV Plus"),

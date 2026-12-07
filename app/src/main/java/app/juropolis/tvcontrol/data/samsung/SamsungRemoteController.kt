@@ -23,6 +23,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -35,9 +39,12 @@ import org.json.JSONObject
 internal class SamsungRemoteController(context: Context) : LanRemoteController<SamsungRemoteController.SamsungSession>() {
     override val tag = "SamsungRemote"
 
-    private val discovery = SsdpDiscovery(context, scope, SEARCH_TARGET) { host, _ ->
-        // Older, pre-Tizen Samsung TVs also answer; only Tizen TVs serve the v2 API.
-        val info = readDeviceInfo(host) ?: return@SsdpDiscovery null
+    private val discovery = SsdpDiscovery(context, scope, SEARCH_TARGETS) { host, headers ->
+        // Older, pre-Tizen Samsung TVs also answer; only Tizen TVs serve the v2 API. A TV that
+        // names itself as Samsung but keeps that API closed is still listed if it takes remotes.
+        val info = readDeviceInfo(host)
+            ?: if (isSamsungReply(headers) && acceptsRemotes(host)) SamsungProtocol.DeviceInfo(null, emptyList(), null) else null
+            ?: return@SsdpDiscovery null
         TvDevice(
             name = info.name ?: DEFAULT_NAME,
             host = host,
@@ -65,8 +72,8 @@ internal class SamsungRemoteController(context: Context) : LanRemoteController<S
     override fun supportedFeatures(device: TvDevice): Int = SUPPORTED_FEATURES
 
     override suspend fun pair(device: TvDevice, onPrompt: () -> Unit): TvDevice {
+        // Optional: some models keep this closed but still accept remotes on 8002.
         val info = readDeviceInfo(device.host)
-            ?: throw IOException("This doesn’t look like a Samsung Tizen TV.")
         val trustManager = PinnedTrustManager(expectedFingerprint = null)
         val socket = SamsungSocket(pinnedHttpClient(baseClient, trustManager), device.host, TvDevice.SAMSUNG_PORT, token = null)
         pairingSocket = socket
@@ -81,14 +88,14 @@ internal class SamsungRemoteController(context: Context) : LanRemoteController<S
                 throw TvCommandException("${device.name} declined the connection. Try again and choose Allow on the TV.")
             }
             return device.copy(
-                name = info.name ?: device.name,
+                name = info?.name ?: device.name,
                 port = TvDevice.SAMSUNG_PORT,
                 platform = TvPlatform.SAMSUNG,
                 serverCertificateFingerprint = trustManager.receivedFingerprint
                     ?: throw IOException("The TV certificate was not received."),
                 clientKey = SamsungProtocol.connectToken(event),
-                macAddresses = info.macAddresses.ifEmpty { device.macAddresses },
-                deviceId = info.id ?: device.deviceId,
+                macAddresses = info?.macAddresses.orEmpty().ifEmpty { device.macAddresses },
+                deviceId = info?.id ?: device.deviceId,
             )
         } finally {
             socket.close()
@@ -338,7 +345,16 @@ internal class SamsungRemoteController(context: Context) : LanRemoteController<S
     }
 
     internal companion object {
-        private const val SEARCH_TARGET = "urn:samsung.com:device:RemoteControlReceiver:1"
+        /**
+         * What Samsung TVs answer SSDP searches for. Not every model lists the remote receiver, so
+         * this also asks for the TV agent and media renderer, as Home Assistant does; every reply is
+         * then checked against the TV's own API, so other renderers on the network are skipped.
+         */
+        val SEARCH_TARGETS = listOf(
+            "urn:samsung.com:device:RemoteControlReceiver:1",
+            "urn:samsung.com:service:MainTVAgent2:1",
+            "urn:schemas-upnp-org:service:RenderingControl:1",
+        )
         private const val DEFAULT_NAME = "Samsung TV"
         private const val PROMPT_TIMEOUT_MS = 90_000L
         private const val CONNECT_TIMEOUT_MS = 10_000L
@@ -360,8 +376,54 @@ internal class SamsungRemoteController(context: Context) : LanRemoteController<S
                 .build()
         }
 
-        /** Reads `GET http://<host>:8001/api/v2/`; null when the address isn't a Tizen TV. */
-        fun readDeviceInfo(host: String): SamsungProtocol.DeviceInfo? = try {
+        /** Whether an SSDP reply comes from a Samsung TV service rather than any media renderer. */
+        internal fun isSamsungReply(headers: Map<String, String>): Boolean =
+            listOf("ST", "USN", "SERVER").any { headers[it].orEmpty().contains("samsung", ignoreCase = true) }
+
+        /** Whether the TV's remote port takes connections. */
+        private fun acceptsRemotes(host: String): Boolean = try {
+            Socket().use { it.connect(InetSocketAddress(host, TvDevice.SAMSUNG_PORT), 1_500); true }
+        } catch (error: IOException) {
+            false
+        }
+
+        /** For reading TV info over HTTPS: the TV's self-signed certificate is accepted, as nothing secret is sent. */
+        private val infoClient: OkHttpClient by lazy {
+            pinnedHttpClient(
+                OkHttpClient.Builder()
+                    .connectTimeout(3, TimeUnit.SECONDS)
+                    .readTimeout(3, TimeUnit.SECONDS)
+                    .callTimeout(4, TimeUnit.SECONDS)
+                    .build(),
+                PinnedTrustManager(expectedFingerprint = null),
+            )
+        }
+
+        /**
+         * Reads the TV's `/api/v2/` description; null when the address isn't a Tizen TV. Newer
+         * models answer it only over HTTPS on 8002, older ones only over HTTP on 8001, so both are
+         * tried, HTTPS first, as Home Assistant does.
+         */
+        fun readDeviceInfo(host: String): SamsungProtocol.DeviceInfo? =
+            readDeviceInfoSecure(host) ?: readDeviceInfoPlain(host)
+
+        private fun readDeviceInfoSecure(host: String): SamsungProtocol.DeviceInfo? = try {
+            if (!LanHttpClient.isLocalAddress(InetAddress.getByName(host))) {
+                null
+            } else {
+                val url = HttpUrl.Builder().scheme("https").host(host).port(TvDevice.SAMSUNG_PORT)
+                    .addPathSegments("api/v2/").build()
+                infoClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                    if (response.isSuccessful) response.body?.string()?.let(SamsungProtocol::parseDeviceInfo) else null
+                }
+            }
+        } catch (error: IOException) {
+            null
+        } catch (error: IllegalArgumentException) {
+            null
+        }
+
+        private fun readDeviceInfoPlain(host: String): SamsungProtocol.DeviceInfo? = try {
             val response = LanHttpClient.get(host, TvDevice.SAMSUNG_REST_PORT, "/api/v2/", timeoutMs = 3_000)
             if (response.isSuccessful) SamsungProtocol.parseDeviceInfo(response.text) else null
         } catch (error: IOException) {

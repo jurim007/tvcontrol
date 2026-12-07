@@ -1,3 +1,6 @@
-What's new in 4.4.1:
+What's new in 4.4.2:
 
+• Samsung TVs are found more reliably, including newer models
+• A redesigned screen for connecting to a TV, with tips when your TV doesn't show up
+• Clearer messages when a TV can't be reached
 • Updated a library behind Google Play purchases, for better compatibility and security

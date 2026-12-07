@@ -261,7 +261,8 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         } catch (error: Exception) {
             socket?.close()
             if (pairingAttempt != pairingGeneration) return@withContext null
-            setError("Could not start pairing with ${device.name}: ${error.message ?: "connection failed"}")
+            Log.w(TAG, "Could not start pairing with ${device.host}", error)
+            setError(connectionFailureMessage(device.name, device.host, error), device)
             throw error
         }
     }

@@ -44,7 +44,7 @@ internal class TvRelocator(context: Context) {
                 TvDevice(name = host, host = host, port = TvDevice.WEBOS_PORT, platform = TvPlatform.WEBOS,
                     deviceId = normalizeDeviceId(headers["USN"]))
             }
-            TvPlatform.SAMSUNG -> ssdp(SAMSUNG_TARGET, durationMs) { host, _ ->
+            TvPlatform.SAMSUNG -> ssdp(SamsungRemoteController.SEARCH_TARGETS, durationMs) { host, _ ->
                 SamsungRemoteController.readDeviceInfo(host)?.let { info ->
                     TvDevice(name = host, host = host, port = TvDevice.SAMSUNG_PORT, platform = TvPlatform.SAMSUNG,
                         deviceId = info.id)
@@ -63,8 +63,14 @@ internal class TvRelocator(context: Context) {
         target: String,
         durationMs: Long,
         resolve: (String, Map<String, String>) -> TvDevice?,
+    ): List<TvDevice> = ssdp(listOf(target), durationMs, resolve)
+
+    private suspend fun ssdp(
+        targets: List<String>,
+        durationMs: Long,
+        resolve: (String, Map<String, String>) -> TvDevice?,
     ): List<TvDevice> = coroutineScope {
-        val discovery = SsdpDiscovery(appContext, this, target, resolve)
+        val discovery = SsdpDiscovery(appContext, this, targets, resolve)
         discovery.start()
         try {
             delay(durationMs)
@@ -149,7 +155,6 @@ internal class TvRelocator(context: Context) {
         private const val PROBE_TIMEOUT_MS = 2_500
         private const val ANDROID_TV_TYPE = "_androidtvremote2._tcp."
         private const val WEBOS_TARGET = "urn:lge-com:service:webos-second-screen:1"
-        private const val SAMSUNG_TARGET = "urn:samsung.com:device:RemoteControlReceiver:1"
 
         /**
          * Reads the certificate an Android TV presents on [port]. The fingerprint is recorded as

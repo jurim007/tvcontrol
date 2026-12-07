@@ -10,6 +10,9 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,15 +22,24 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Finds TVs that answer an SSDP search for [searchTarget]. [resolve] turns a reply into a TV, or
- * null to skip it; it may make short network requests, such as reading the TV's name.
+ * Finds TVs that answer an SSDP search for any of [searchTargets]. [resolve] turns a reply into a
+ * TV, or null to skip it; it may make short network requests, such as reading the TV's name, and
+ * runs off the receive loop so a slow TV doesn't hold up the others. A reply that can't be
+ * resolved yet is tried again a few times, because TVs often answer before their API is ready.
  */
 internal class SsdpDiscovery(
     context: Context,
     private val scope: CoroutineScope,
-    private val searchTarget: String,
+    private val searchTargets: List<String>,
     private val resolve: (host: String, headers: Map<String, String>) -> TvDevice?,
 ) {
+    constructor(
+        context: Context,
+        scope: CoroutineScope,
+        searchTarget: String,
+        resolve: (host: String, headers: Map<String, String>) -> TvDevice?,
+    ) : this(context, scope, listOf(searchTarget), resolve)
+
     private val wifiManager = context.applicationContext.getSystemService(WifiManager::class.java)
     private val mutableDevices = MutableStateFlow<List<TvDevice>>(emptyList())
     val devices: StateFlow<List<TvDevice>> = mutableDevices.asStateFlow()
@@ -53,24 +65,28 @@ internal class SsdpDiscovery(
         }
     }
 
-    private suspend fun search() {
+    private suspend fun search() = coroutineScope {
         val multicastLock = wifiManager?.createMulticastLock("TVControl discovery")?.apply {
             setReferenceCounted(false)
         }
-        val seen = mutableSetOf<String>()
+        // Per address: resolved, being resolved, or how many tries failed and when.
+        val resolved = mutableSetOf<String>()
+        val inFlight = mutableSetOf<String>()
+        val failures = mutableMapOf<String, Pair<Int, Long>>()
         val found = linkedMapOf<String, TvDevice>()
+        val state = Any()
         try {
             multicastLock?.acquire()
             val datagramSocket = DatagramSocket().apply { soTimeout = RECEIVE_TIMEOUT_MS }
             synchronized(lock) { socket = datagramSocket }
-            val query = searchRequest(searchTarget).toByteArray(Charsets.US_ASCII)
+            val queries = searchTargets.map { searchRequest(it).toByteArray(Charsets.US_ASCII) }
             val group = InetAddress.getByName(SSDP_ADDRESS)
             val buffer = ByteArray(2048)
             var nextSearch = 0L
             while (currentCoroutineContext().isActive && synchronized(lock) { socket === datagramSocket }) {
                 val now = System.currentTimeMillis()
                 if (now >= nextSearch) {
-                    datagramSocket.send(DatagramPacket(query, query.size, group, SSDP_PORT))
+                    queries.forEach { datagramSocket.send(DatagramPacket(it, it.size, group, SSDP_PORT)) }
                     nextSearch = now + SEARCH_INTERVAL_MS
                 }
                 val packet = DatagramPacket(buffer, buffer.size)
@@ -80,20 +96,37 @@ internal class SsdpDiscovery(
                     continue
                 }
                 val host = packet.address?.hostAddress ?: continue
-                if (!seen.add(host)) continue
-                val headers = parseResponse(String(packet.data, 0, packet.length, Charsets.UTF_8), searchTarget)
+                val headers = parseResponse(String(packet.data, 0, packet.length, Charsets.UTF_8), searchTargets)
                     ?: continue
-                val device = try {
-                    resolve(host, headers)
-                } catch (error: IOException) {
-                    Log.d(TAG, "Skipped $host: ${error.message}")
-                    null
-                } ?: continue
-                found[host] = device
-                mutableDevices.value = found.values.sortedBy(TvDevice::name)
+                val ready = synchronized(state) {
+                    val (tries, lastTry) = failures[host] ?: (0 to 0L)
+                    host !in resolved && host !in inFlight && tries < MAX_TRIES &&
+                        System.currentTimeMillis() - lastTry >= RETRY_AFTER_MS &&
+                        inFlight.add(host)
+                }
+                if (!ready) continue
+                launch(Dispatchers.IO) {
+                    val device = try {
+                        resolve(host, headers)
+                    } catch (error: IOException) {
+                        Log.d(TAG, "Skipped $host: ${error.message}")
+                        null
+                    }
+                    synchronized(state) {
+                        inFlight.remove(host)
+                        if (device == null) {
+                            val tries = failures[host]?.first ?: 0
+                            failures[host] = tries + 1 to System.currentTimeMillis()
+                        } else {
+                            resolved += host
+                            found[host] = device
+                            mutableDevices.value = found.values.sortedBy(TvDevice::name)
+                        }
+                    }
+                }
             }
         } catch (error: IOException) {
-            if (synchronized(lock) { socket } != null) Log.w(TAG, "Discovery of $searchTarget stopped", error)
+            if (synchronized(lock) { socket } != null) Log.w(TAG, "Discovery of $searchTargets stopped", error)
         } finally {
             synchronized(lock) {
                 socket?.close()
@@ -101,6 +134,8 @@ internal class SsdpDiscovery(
             }
             multicastLock?.takeIf { it.isHeld }?.release()
         }
+        // The loop ended (discovery stopped): don't wait for lookups still running.
+        coroutineContext.cancelChildren()
     }
 
     companion object {
@@ -109,6 +144,8 @@ internal class SsdpDiscovery(
         private const val SSDP_PORT = 1900
         private const val SEARCH_INTERVAL_MS = 3_000L
         private const val RECEIVE_TIMEOUT_MS = 1_000
+        private const val MAX_TRIES = 3
+        private const val RETRY_AFTER_MS = 4_000L
 
         fun searchRequest(searchTarget: String): String = "M-SEARCH * HTTP/1.1\r\n" +
             "HOST: $SSDP_ADDRESS:$SSDP_PORT\r\n" +
@@ -147,7 +184,11 @@ internal class SsdpDiscovery(
         }
 
         /** The reply's headers, keyed in upper case, when it answers a search for [searchTarget]. */
-        fun parseResponse(response: String, searchTarget: String): Map<String, String>? {
+        fun parseResponse(response: String, searchTarget: String): Map<String, String>? =
+            parseResponse(response, listOf(searchTarget))
+
+        /** The reply's headers, keyed in upper case, when it answers a search for any of [searchTargets]. */
+        fun parseResponse(response: String, searchTargets: List<String>): Map<String, String>? {
             val lines = response.split("\r\n", "\n")
             if (lines.firstOrNull()?.startsWith("HTTP/1.1 200", ignoreCase = true) != true) return null
             val headers = lines.drop(1).mapNotNull { line ->
@@ -155,7 +196,7 @@ internal class SsdpDiscovery(
                 if (separator <= 0) null else line.substring(0, separator).trim().uppercase() to line.substring(separator + 1).trim()
             }.toMap()
             val serviceType = headers["ST"].orEmpty() + " " + headers["USN"].orEmpty()
-            return headers.takeIf { serviceType.contains(searchTarget, ignoreCase = true) }
+            return headers.takeIf { searchTargets.any { serviceType.contains(it, ignoreCase = true) } }
         }
     }
 }
