@@ -1,9 +1,3 @@
-What's new in 4.4.0:
+What's new in 4.4.1:
 
-• Hold OK for a long press, on the D-pad and the touchpad
-• Holding an arrow or a swipe speeds up smoothly the longer you hold
-• A new Type box: paste, clear, and hold delete to keep deleting
-• Keep screen on: the phone won't lock, and the remote dims until you touch it
-• Hide Type, or the whole bottom bar, in Remote layout
-• A distinct, light vibration for each kind of action
-• Fixes: the shortcut menu no longer makes settings jump, and Type asks you to connect first
+• Updated a library behind Google Play purchases, for better compatibility and security

@@ -40,8 +40,8 @@ android {
         applicationId = "app.juropolis.tvcontrol"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4004001
-        versionName = "4.4.0"
+        versionCode = 4004002
+        versionName = "4.4.1"
     }
 
     signingConfigs {
@@ -104,6 +104,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     implementation("com.android.billingclient:billing:9.1.0")
+    // Billing brings in androidx.fragment 1.1.0 through play-services-basement, which Google Play
+    // reports as outdated. The app doesn't use fragments itself; this only lifts that version.
+    implementation("androidx.fragment:fragment:1.9.1")
     implementation("com.caverock:androidsvg-aar:1.4")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
