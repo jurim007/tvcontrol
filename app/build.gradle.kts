@@ -40,8 +40,8 @@ android {
         applicationId = "app.juropolis.tvcontrol"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4003001
-        versionName = "4.3.0"
+        versionCode = 4004001
+        versionName = "4.4.0"
     }
 
     signingConfigs {
@@ -57,6 +57,9 @@ android {
 
     buildTypes {
         debug {
+            // Installs next to the Google Play version, so testing never replaces it.
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
             // Debug builds can't buy through Google Play, so they use a fake store for the support purchase.
             buildConfigField("boolean", "FAKE_BILLING", "true")
         }

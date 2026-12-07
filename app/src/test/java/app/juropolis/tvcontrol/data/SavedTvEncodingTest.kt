@@ -1,5 +1,6 @@
 package app.juropolis.tvcontrol.data
 
+import app.juropolis.tvcontrol.domain.TvCapability
 import app.juropolis.tvcontrol.domain.TvDevice
 import app.juropolis.tvcontrol.domain.TvPlatform
 import org.junit.Assert.assertEquals
@@ -19,7 +20,7 @@ class SavedTvEncodingTest {
         )
         val android = TvDevice(
             "Living Room", "10.0.0.2", serverCertificateFingerprint = "CC:DD",
-            usesUniqueClientIdentity = true, isGoogleTv = true,
+            usesUniqueClientIdentity = true, isGoogleTv = true, hasVoice = false,
         )
         val encoded = AppShortcutPreferences.encodeTvDevices(listOf(tv, android))
         assertEquals(listOf(tv, android), AppShortcutPreferences.decodeTvDevices(encoded))
@@ -32,5 +33,13 @@ class SavedTvEncodingTest {
             listOf(TvDevice("TCL", "10.0.0.3", serverCertificateFingerprint = "EE:FF", usesUniqueClientIdentity = true)),
             AppShortcutPreferences.decodeTvDevices(legacy),
         )
+    }
+
+    @Test
+    fun androidTvsWithoutVoiceHideTheMicrophone() {
+        val tv = TvDevice("TCL", "10.0.0.3", serverCertificateFingerprint = "EE:FF")
+        assertEquals(true, TvCapability.MICROPHONE in tv.capabilities)
+        assertEquals(true, TvCapability.MICROPHONE in tv.copy(hasVoice = true).capabilities)
+        assertEquals(false, TvCapability.MICROPHONE in tv.copy(hasVoice = false).capabilities)
     }
 }

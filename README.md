@@ -19,13 +19,16 @@
 ## Why TVControl
 
 - **One app for every TV in the house.** Android TV, Google TV, LG webOS, Samsung Tizen and Roku, all in one remote. Switch between TVs in a tap.
-- **Navigate your way.** Use a classic D-pad, or swipe on a touchpad. Hold any direction to keep moving.
+- **Navigate your way.** Use a classic D-pad, or swipe on a touchpad. Hold any direction to keep moving, a little faster the longer you hold.
+- **Tap or hold OK,** just like the TV's own remote. Holding OK opens things like an app's options.
 - **Your apps, one tap away.** Up to eight app shortcuts for each TV, with real app logos.
-- **Type with your phone's keyboard.** No more hunting for letters with arrow keys.
+- **Type with your phone's keyboard.** No more hunting for letters with arrow keys. Paste a link, or hold delete to clear a search.
 - **Voice search** from your phone's microphone on Android TV and Google TV.
-- **Show only what you use.** Turn volume, channels, Mute, Source, shortcuts or the mic on and off. The remote always fits your screen and never scrolls.
+- **Show only what you use.** Turn volume, channels, Mute, Source, Type, shortcuts or the mic on and off, or hide the whole bottom bar. The remote always fits your screen and never scrolls.
 - **Each TV keeps its own layout,** so the living room TV and the bedroom Roku can look different.
 - **Use your phone's volume keys** to change the TV's volume.
+- **Feels good in the hand.** Each kind of action has its own light vibration: taps, holds, swipes, toggles and the end of a hold.
+- **Keep the screen on** while you watch, if you like. The phone won't lock, and the remote gently dims until you touch it.
 - **Private by design.** TVControl talks to your TV directly over your home Wi-Fi. Nothing goes through our servers.
 - **Everything is free.** One optional purchase removes the support banner. It never unlocks or hides a feature.
 
@@ -42,7 +45,7 @@
 | TV | How it connects | Good to know |
 | --- | --- | --- |
 | **Android TV and Google TV** | Pair once with a code shown on the TV. | Everything works, including voice search. |
-| **LG webOS**, including webOS Hub TVs from other brands | Accept the request that appears on the TV. | No voice search. Typing doesn't work in apps that draw their own keyboard, such as YouTube. |
+| **LG webOS**, including webOS Hub TVs from other brands | Accept the request that appears on the TV. | No voice search. Typing doesn't work in apps that draw their own keyboard, such as YouTube. Holding OK works as a normal press. |
 | **Samsung Tizen** (2016 and later) | Accept the request that appears on the TV. | No voice search, and text can't be deleted from the phone. Older non-Tizen Samsung TVs aren't supported. |
 | **Roku TVs and players** | No pairing needed. | No voice search. **Source** moves to the next input. Roku sticks and boxes can't control the TV's power, volume, channels or inputs, so those buttons are hidden for them. |
 
@@ -77,28 +80,29 @@ TVControl remembers your TVs. Next time, it connects on its own. If your TV gets
 
 | Control | How it works |
 | --- | --- |
-| **D-pad** | Tap an arrow to move once, or hold it to keep moving. Tap **OK** to select. |
-| **Touchpad** | Swipe to move, swipe and hold to keep moving, tap to select. |
+| **D-pad** | Tap an arrow to move once, or hold it to keep moving. The longer you hold, the faster it goes, up to a comfortable limit. Tap **OK** to select, or hold it for a long press, like holding OK on the TV's remote. |
+| **Touchpad** | Swipe to move, swipe and hold to keep moving, tap to select. Touch and hold without moving for a long press of OK. |
 | **D-pad / Touchpad** | The switch above the pad changes between the two at any time. |
 | **Volume and channels** | Tap **+**, **−** or the channel arrows, or hold them to keep going. **Mute** is in the bottom bar. |
 | **Power** | The red button turns the TV off, and on again where the TV allows it. |
 | **Voice search** | Tap the mic and speak. Tap **Stop** when you're done, or it stops by itself after 20 seconds. The first time, allow TVControl to use the microphone. Android TV and Google TV only. |
 | **Source** | Opens the TV's list of inputs. On Roku TVs, each press switches to the next input. |
-| **Type** | Opens your phone's keyboard to type on the TV. See [Typing on your TV](#typing-on-your-tv). |
+| **Type** | Opens your phone's keyboard to type on the TV, once you're connected. See [Typing on your TV](#typing-on-your-tv). |
 | **App shortcuts** | Tap a logo to open that app on the TV. |
 
 ## Make it yours
 
 Open the **TV selector**, then **Remote settings**.
 
-- **Remote layout** turns each part of the remote on or off: the D-pad / Touchpad switch, the TV type badge, volume, channels, Mute, Source, app shortcuts and the microphone. The rest of the remote grows to use the free space. If you hide the D-pad / Touchpad switch, the remote keeps whichever one you were using.
-- **Button behavior** lets your phone's **volume keys** control the TV, and turns **vibration** on button presses on or off.
+- **Remote layout** turns each part of the remote on or off: the D-pad / Touchpad switch, the TV type badge, volume, channels, Mute, Source, Type, app shortcuts and the microphone. Turn off Mute, Source and Type to hide the whole bottom bar. The rest of the remote grows to use the free space. If you hide the D-pad / Touchpad switch, the remote keeps whichever one you were using.
+- **Button behavior** lets your phone's **volume keys** control the TV, and turns **vibration** on or off.
+- **Keep screen on**, also in **Button behavior**, stops the phone from locking while it's connected to a TV. After 30 seconds without a touch, the remote slowly dims, and any touch brings it back. It's off at first, and it turns itself off on battery saver or when the battery runs low.
 - **Restore defaults** resets the current TV's layout and shortcuts. Your other TVs and their pairings stay as they are.
 
 <p align="center">
-  <img src="docs/images/settings-layout.png" alt="Remote layout settings with a switch for each part of the remote" width="240">
+  <img src="docs/images/settings-layout.png" alt="Remote layout settings with a switch for each part of the remote, including Show Type" width="240">
   &nbsp;
-  <img src="docs/images/settings-buttons.png" alt="Button behavior settings for phone volume keys and vibration" width="240">
+  <img src="docs/images/settings-buttons.png" alt="Button behavior settings for phone volume keys, vibration and Keep screen on" width="240">
   &nbsp;
   <img src="docs/images/remote-minimal.png" alt="The same remote with most extras turned off" width="240">
 </p>
@@ -138,10 +142,16 @@ On some Android TVs and Google TVs, other apps only open after you install **[AV
 
 1. On the TV, select a text box, such as a search field.
 2. In TVControl, tap **Type** and type with your phone's keyboard.
-3. **Send text** sends what you typed and keeps the box open. **Enter** sends it and presses the TV's search or done button. The delete button removes a character on the TV.
+3. Tap the **send** button inside the text box to send what you typed and keep the box open. **Enter** sends it and presses the TV's search or done button.
+
+The keys under the text box help too:
+
+- **Paste** puts what you copied on your phone into the text box, such as a link.
+- **Clear** empties the text box on your phone.
+- **Delete** (the backspace key) deletes a character on the TV. Hold it to keep deleting, faster and faster. On Android TV and Google TV it stops by itself once the TV's text box is empty, with two light taps to let you know. Samsung TVs can't delete text from the phone, so the key isn't there for them.
 
 <p align="center">
-  <img src="docs/images/type-dialog.png" alt="The Type to TV box with a search typed in" width="300">
+  <img src="docs/images/type-dialog.png" alt="The Type on TV box with a search typed in, and Paste, Clear, Delete and Enter keys" width="300">
 </p>
 
 ## More than one TV
@@ -170,8 +180,10 @@ Some TCL TVs ignore the standard Source button over the network. Install and set
 | My TV isn't in **Nearby TVs** | Make sure the phone and TV are on the same Wi-Fi. Guest networks often block devices from seeing each other. Try **Add by IP** with the TV's address, found in the TV's network settings. |
 | The pairing code doesn't work | Start pairing again and type the new code shown on the TV. |
 | The buttons don't do anything | Check that the dot next to the TV's name is green and the right TV is selected. If the TV forgot the pairing, choose **Pair again** from the TV selector. |
+| Type says **No TV connected** | Typing needs a connected TV. Connect to your TV first, then tap **Type** again. |
 | Typing does nothing | Select a text box on the TV first. Some TV apps don't accept typed text. |
-| The mic is grey or missing | Voice search works with Android TV and Google TV. Check **Show microphone** in **Remote layout**, and allow microphone access when asked. |
+| The mic is grey or missing | Voice search works with Android TV and Google TV, and the mic stays grey until you're connected. Check **Show microphone** in **Remote layout**, and allow microphone access when asked. If your TV doesn't take voice search from phones, the mic is hidden for that TV. |
+| The screen dims while I'm watching | That's **Keep screen on** saving battery. Touch the screen to wake it, or turn the setting off in **Button behavior**. |
 | My Roku ignores the remote | On the Roku, open **Settings → System → Advanced system settings → Control by mobile apps** and allow network access. |
 | My LG or Samsung TV won't turn on | Allow the TV to be woken over the network. On LG, turn on **Turn on via Wi-Fi** (or **Mobile TV On**). On Samsung, turn on **Power On with Mobile** in the network settings. |
 

@@ -30,13 +30,18 @@ internal fun ResizeDialogForKeyboard() {
 /**
  * Keeps the app full screen while the enclosing dialog is open. A dialog is its own window, so
  * without this the status and navigation bars come back while it has focus.
+ * It also notes touches in the dialog for Keep screen on.
  * Call this inside the content of every dialog.
  */
 @Composable
 internal fun KeepDialogFullScreen() {
     val view = LocalView.current
     SideEffect {
-        (view.parent as? DialogWindowProvider)?.window?.hideSystemBars()
+        (view.parent as? DialogWindowProvider)?.window?.let { window ->
+            window.hideSystemBars()
+            // Touches here count as using the app, so Keep screen on doesn't dim meanwhile.
+            if (window.callback !is TouchNotingCallback) window.callback = TouchNotingCallback(window.callback)
+        }
     }
 }
 

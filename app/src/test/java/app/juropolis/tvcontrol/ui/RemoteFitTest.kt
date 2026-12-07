@@ -75,4 +75,25 @@ class RemoteFitTest {
         val scale = remoteScale(200f, width, shortcutRows = 2, showSelector = true, reservedBottom = 74f)
         assertEquals(MinRemoteScale, scale, 0f)
     }
+
+    @Test
+    fun hidingTheBottomBarGivesItsSpaceToTheRest() {
+        for (height in listOf(640f, 760f, 900f)) {
+            val with = fitRemote(height, width, shortcutRows = 2, showSelector = true)
+            val without = fitRemote(height, width, shortcutRows = 2, showSelector = true, showUtility = false)
+            assertEquals("no bar at $height", 0f, without.utilityHeight + without.utilityGap, 0.01f)
+            assertEquals("still fills $height", height, without.totalHeight(2), 0.5f)
+            assertTrue("pad grows at $height", without.padHeight >= with.padHeight)
+        }
+    }
+
+    @Test
+    fun withoutTheBottomBarSmallScreensShrinkLess() {
+        val with = remoteScale(480f, width, shortcutRows = 2, showSelector = true)
+        val without = remoteScale(480f, width, shortcutRows = 2, showSelector = true, showUtility = false)
+        assertTrue(without >= with)
+        val h = 480f / without
+        val fit = fitRemote(h, width / without, shortcutRows = 2, showSelector = true, showUtility = false)
+        assertTrue(fit.totalHeight(2) <= h + 0.5f)
+    }
 }

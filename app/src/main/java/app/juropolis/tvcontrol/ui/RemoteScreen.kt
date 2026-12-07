@@ -1,5 +1,8 @@
 package app.juropolis.tvcontrol.ui
 
+import androidx.compose.ui.semantics.onLongClick
+import kotlinx.coroutines.withTimeoutOrNull
+import android.os.SystemClock
 import android.Manifest
 import android.content.pm.PackageManager
 import android.view.HapticFeedbackConstants
@@ -93,6 +96,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -128,12 +132,14 @@ import kotlin.math.roundToInt
 import app.juropolis.tvcontrol.billing.SupportPurchases
 import app.juropolis.tvcontrol.data.RemoteLayoutPreferences
 import app.juropolis.tvcontrol.data.protocol.TvRemoteProtocol
+import app.juropolis.tvcontrol.domain.HoldPace
 import app.juropolis.tvcontrol.domain.RemoteCommand
 import app.juropolis.tvcontrol.domain.RemoteOption
 import app.juropolis.tvcontrol.domain.TvAppShortcut
 import app.juropolis.tvcontrol.domain.TvConnectionPhase
 import app.juropolis.tvcontrol.domain.TvConnectionState
 import app.juropolis.tvcontrol.domain.TvDevice
+import app.juropolis.tvcontrol.domain.TvTextBox
 import app.juropolis.tvcontrol.domain.TvCapability
 import app.juropolis.tvcontrol.domain.TvPlatform
 import app.juropolis.tvcontrol.domain.tvTypeLabel
@@ -173,12 +179,15 @@ internal fun RemoteScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val tvTextBox by viewModel.textBox.collectAsStateWithLifecycle()
     val selectedPlatform = selectedTv?.platform ?: TvPlatform.ANDROID_TV
     // Controls the selected TV can't do are hidden, such as the microphone on webOS.
     val capabilities = selectedTv?.capabilities ?: TvCapability.entries.toSet()
-    val showMicrophone = RemoteOption.MICROPHONE in options && TvCapability.MICROPHONE in capabilities
-    val canUseMicrophone = connectionState.phase == TvConnectionPhase.CONNECTED &&
-        connectionState.supportedFeatures and TvRemoteProtocol.VOICE_FEATURES == TvRemoteProtocol.VOICE_FEATURES
+    val tvHasVoice = connectionState.supportedFeatures and TvRemoteProtocol.VOICE_FEATURES == TvRemoteProtocol.VOICE_FEATURES
+    // A connected TV without voice search gets no microphone button, rather than a greyed-out one.
+    val showMicrophone = RemoteOption.MICROPHONE in options && TvCapability.MICROPHONE in capabilities &&
+        !(connectionState.phase == TvConnectionPhase.CONNECTED && connectionState.device?.id == selectedTv?.id && !tvHasVoice)
+    val canUseMicrophone = connectionState.phase == TvConnectionPhase.CONNECTED && tvHasVoice
     val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) {
             viewModel.microphonePermissionDenied()
@@ -246,155 +255,190 @@ internal fun RemoteScreen(
     )
     val scope = rememberCoroutineScope()
 
-    BoxWithConstraints(
-        modifier = modifier
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0xFF08080F),
-                        Color(0xFF05050A),
-                        Color(0xFF080811),
-                    ),
-                ),
-            )
-            // The system bars are hidden and only ever float over the remote, so they never resize
-            // it. The top cutout is handled by the fit below, so the top and bottom gaps can match.
-            .windowInsetsPadding(
-                WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-            )
-            .padding(horizontal = 20.dp),
-    ) {
-        val showShortcuts = RemoteOption.SHORTCUTS in options && shortcuts.isNotEmpty()
-        val shortcutRows = if (showShortcuts) (shortcuts.size + ShortcutColumns - 1) / ShortcutColumns else 0
-        val showSelector = RemoteOption.NAVIGATION_SELECTOR in options
-        val bannerSpace = (SupportBannerHeight + SupportBannerGap) * supportBannerProgress
-        // When even the smallest comfortable sizes don't fit (short screens, landscape, split screen,
-        // large display size), the whole remote shrinks evenly instead of being cut off.
-        val outerDensity = LocalDensity.current
-        val outerCutoutTop = WindowInsets.displayCutout.getTop(outerDensity) / outerDensity.density
-        val scale = remoteScale(
-            height = maxHeight.value,
-            width = maxWidth.value,
-            shortcutRows = shortcutRows,
-            showSelector = showSelector,
-            reservedBottom = bannerSpace,
-            minTopGap = if (outerCutoutTop > 0f) outerCutoutTop + 10f else 10f,
-        )
-        CompositionLocalProvider(
-            LocalDensity provides Density(outerDensity.density * scale, outerDensity.fontScale),
-        ) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val density = LocalDensity.current
-                val cutoutTop = WindowInsets.displayCutout.getTop(density) / density.density
-                val fit = fitRemote(
-                    height = maxHeight.value,
-                    width = maxWidth.value,
-                    shortcutRows = shortcutRows,
-                    showSelector = showSelector,
-                    reservedBottom = bannerSpace,
-                    minTopGap = if (cutoutTop > 0f) cutoutTop + 10f else 10f,
-                )
-                val selectorWidth = (maxWidth * 0.7f).coerceIn(220.dp, 282.dp).coerceAtMost(maxWidth)
-                val sideWidth = (maxWidth * 0.18f).coerceIn(56.dp, 72.dp)
+    // A gentle "success" pulse when a TV connects, so you can feel the remote is ready.
+    val connectedTvId = connectionState.device?.id.takeIf { connectionState.phase == TvConnectionPhase.CONNECTED }
+    val view = LocalView.current
+    val vibrationOn = RemoteOption.VIBRATION in options
+    LaunchedEffect(connectedTvId) {
+        if (connectedTvId != null) RemoteHaptics(view, vibrationOn).play(Haptic.SUCCESS)
+    }
 
-                CompositionLocalProvider(LocalRemoteVibration provides (RemoteOption.VIBRATION in options)) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+    // Off by default; only while connected, so the phone can lock when the remote isn’t in use.
+    KeepAwake(
+        enabled = RemoteOption.KEEP_SCREEN_ON in options && connectionState.phase == TvConnectionPhase.CONNECTED,
+        modifier = modifier,
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF08080F),
+                            Color(0xFF05050A),
+                            Color(0xFF080811),
+                        ),
+                    ),
+                )
+                // The system bars are hidden and only ever float over the remote, so they never resize
+                // it. The top cutout is handled by the fit below, so the top and bottom gaps can match.
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                )
+                .padding(horizontal = 20.dp),
+        ) {
+            val showShortcuts = RemoteOption.SHORTCUTS in options && shortcuts.isNotEmpty()
+            val shortcutRows = if (showShortcuts) (shortcuts.size + ShortcutColumns - 1) / ShortcutColumns else 0
+            val showSelector = RemoteOption.NAVIGATION_SELECTOR in options
+            val showMute = RemoteOption.MUTE in options && TvCapability.MUTE in capabilities
+            val showSource = RemoteOption.SOURCE in options && TvCapability.SOURCE in capabilities
+            val showType = RemoteOption.TYPE in options
+            val showUtility = showMute || showSource || showType
+            val bannerSpace = (SupportBannerHeight + SupportBannerGap) * supportBannerProgress
+            // When even the smallest comfortable sizes don't fit (short screens, landscape, split screen,
+            // large display size), the whole remote shrinks evenly instead of being cut off.
+            val outerDensity = LocalDensity.current
+            val outerCutoutTop = WindowInsets.displayCutout.getTop(outerDensity) / outerDensity.density
+            val scale = remoteScale(
+                height = maxHeight.value,
+                width = maxWidth.value,
+                shortcutRows = shortcutRows,
+                showSelector = showSelector,
+                reservedBottom = bannerSpace,
+                minTopGap = if (outerCutoutTop > 0f) outerCutoutTop + 10f else 10f,
+                showUtility = showUtility,
+            )
+            CompositionLocalProvider(
+                LocalDensity provides Density(outerDensity.density * scale, outerDensity.fontScale),
+            ) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val density = LocalDensity.current
+                    val cutoutTop = WindowInsets.displayCutout.getTop(density) / density.density
+                    val fit = fitRemote(
+                        height = maxHeight.value,
+                        width = maxWidth.value,
+                        shortcutRows = shortcutRows,
+                        showSelector = showSelector,
+                        reservedBottom = bannerSpace,
+                        minTopGap = if (cutoutTop > 0f) cutoutTop + 10f else 10f,
+                        showUtility = showUtility,
+                    )
+                    val selectorWidth = (maxWidth * 0.7f).coerceIn(220.dp, 282.dp).coerceAtMost(maxWidth)
+                    val sideWidth = (maxWidth * 0.18f).coerceIn(56.dp, 72.dp)
+
+                    CompositionLocalProvider(
+                        LocalRemoteVibration provides (RemoteOption.VIBRATION in options),
+                        LocalAppRepeats provides (
+                            connectionState.phase == TvConnectionPhase.CONNECTED &&
+                                connectionState.device?.platform.let { it == TvPlatform.ANDROID_TV || it == TvPlatform.WEBOS }
+                            ),
                     ) {
-                        Spacer(Modifier.height(fit.topGap.dp))
-                        DeviceHeader(
-                            selectedTv = selectedTv,
-                            savedTvs = savedTvs,
-                            connectionState = connectionState,
-                            onSelectTv = viewModel::connect,
-                            onRepairTv = { connectionDialogMode = "repair" },
-                            onAddTv = { connectionDialogMode = "add" },
-                            onCommand = viewModel::send,
-                            onOpenSettings = { settingsOpen = true },
-                            typeBadge = tvTypeLabel(selectedTv, connectionState)
-                                .takeIf { RemoteOption.TV_TYPE_BADGE in options },
-                            showPower = TvCapability.POWER in capabilities,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(fit.headerHeight.dp),
-                        )
-                        if (showShortcuts) {
-                            Spacer(Modifier.height(fit.shortcutsGap.dp))
-                            AppShortcutsGrid(
-                                shortcuts = shortcuts,
-                                tvId = shortcutTvId,
-                                tileHeight = fit.shortcutTileHeight.dp,
-                                onLaunchApp = { shortcut ->
-                                    if (connectionState.device == null || connectionState.device?.id == shortcutTvId) {
-                                        viewModel.send(RemoteCommand.LaunchApp(shortcut.packageName))
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Spacer(Modifier.height(fit.topGap.dp))
+                            DeviceHeader(
+                                selectedTv = selectedTv,
+                                savedTvs = savedTvs,
+                                connectionState = connectionState,
+                                onSelectTv = viewModel::connect,
+                                onRepairTv = { connectionDialogMode = "repair" },
+                                onAddTv = { connectionDialogMode = "add" },
+                                onCommand = viewModel::send,
+                                onOpenSettings = { settingsOpen = true },
+                                typeBadge = tvTypeLabel(selectedTv, connectionState)
+                                    .takeIf { RemoteOption.TV_TYPE_BADGE in options },
+                                showPower = TvCapability.POWER in capabilities,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(fit.headerHeight.dp),
+                            )
+                            if (showShortcuts) {
+                                Spacer(Modifier.height(fit.shortcutsGap.dp))
+                                AppShortcutsGrid(
+                                    shortcuts = shortcuts,
+                                    tvId = shortcutTvId,
+                                    tileHeight = fit.shortcutTileHeight.dp,
+                                    onLaunchApp = { shortcut ->
+                                        if (connectionState.device == null || connectionState.device?.id == shortcutTvId) {
+                                            viewModel.send(RemoteCommand.LaunchApp(shortcut.packageName))
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (showSelector) {
+                                Spacer(Modifier.height(fit.selectorGap.dp))
+                                NavigationModeSelector(
+                                    touchpadEnabled = touchpadEnabled,
+                                    onModeChange = viewModel::setTouchpadEnabled,
+                                    modifier = Modifier.width(selectorWidth).height(fit.selectorHeight.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(fit.padGap.dp))
+                            RemoteControls(
+                                viewModel = viewModel,
+                                touchpadEnabled = touchpadEnabled,
+                                showVolume = RemoteOption.VOLUME in options && TvCapability.VOLUME in capabilities,
+                                showChannel = RemoteOption.CHANNEL in options && TvCapability.CHANNELS in capabilities,
+                                showMicrophone = showMicrophone,
+                                canUseMicrophone = canUseMicrophone,
+                                voiceState = voiceState,
+                                onMicrophoneClick = {
+                                    when {
+                                        voiceState != VoiceState.IDLE -> viewModel.stopVoice()
+                                        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                                            PackageManager.PERMISSION_GRANTED -> viewModel.startVoice()
+                                        else -> microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                                     }
                                 },
+                                sideWidth = sideWidth,
+                                dpadHeight = fit.padHeight.dp,
+                                buttonRowGap = fit.buttonRowGap.dp,
+                                bottomButtonSize = fit.bottomButtonSize.dp,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            if (showUtility) {
+                                Spacer(Modifier.height(fit.utilityGap.dp))
+                                UtilityBar(
+                                    showMute = showMute,
+                                    showSource = showSource,
+                                    showType = showType,
+                                    canType = connectionState.phase == TvConnectionPhase.CONNECTED,
+                                    typingTv = connectionState.device,
+                                    tvTextBox = tvTextBox,
+                                    onTypeUnavailable = viewModel::typingNeedsConnection,
+                                    onCommand = viewModel::send,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(fit.utilityHeight.dp),
+                                )
+                            }
                         }
-                        if (showSelector) {
-                            Spacer(Modifier.height(fit.selectorGap.dp))
-                            NavigationModeSelector(
-                                touchpadEnabled = touchpadEnabled,
-                                onModeChange = viewModel::setTouchpadEnabled,
-                                modifier = Modifier.width(selectorWidth).height(fit.selectorHeight.dp),
-                            )
-                        }
-                        Spacer(Modifier.height(fit.padGap.dp))
-                        RemoteControls(
-                            viewModel = viewModel,
-                            touchpadEnabled = touchpadEnabled,
-                            showVolume = RemoteOption.VOLUME in options && TvCapability.VOLUME in capabilities,
-                            showChannel = RemoteOption.CHANNEL in options && TvCapability.CHANNELS in capabilities,
-                            showMicrophone = showMicrophone,
-                            canUseMicrophone = canUseMicrophone,
-                            voiceState = voiceState,
-                            onMicrophoneClick = {
-                                when {
-                                    voiceState != VoiceState.IDLE -> viewModel.stopVoice()
-                                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                                        PackageManager.PERMISSION_GRANTED -> viewModel.startVoice()
-                                    else -> microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
-                                }
-                            },
-                            sideWidth = sideWidth,
-                            dpadHeight = fit.padHeight.dp,
-                            buttonRowGap = fit.buttonRowGap.dp,
-                            bottomButtonSize = fit.bottomButtonSize.dp,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(fit.utilityGap.dp))
-                        UtilityBar(
-                            showMute = RemoteOption.MUTE in options && TvCapability.MUTE in capabilities,
-                            showSource = RemoteOption.SOURCE in options && TvCapability.SOURCE in capabilities,
-                            onCommand = viewModel::send,
+                    }
+                    if (supportBannerProgress > 0f) {
+                        SupportBanner(
+                            onOpen = { supportSheetOpen = true },
+                            onDismiss = { supportBannerVisible = false },
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(fit.utilityHeight.dp),
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = fit.bottomGap.dp)
+                                .graphicsLayer {
+                                    alpha = supportBannerProgress
+                                    translationY = (1f - supportBannerProgress) *
+                                        (SupportBannerHeight + fit.bottomGap).dp.toPx()
+                                },
                         )
                     }
-                }
-                if (supportBannerProgress > 0f) {
-                    SupportBanner(
-                        onOpen = { supportSheetOpen = true },
-                        onDismiss = { supportBannerVisible = false },
+                    CompositionLocalProvider(LocalRemoteVibration provides (RemoteOption.VIBRATION in options)) {
+                    RemoteNoticeHost(
+                        hostState = snackbarHostState,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = fit.bottomGap.dp)
-                            .graphicsLayer {
-                                alpha = supportBannerProgress
-                                translationY = (1f - supportBannerProgress) *
-                                    (SupportBannerHeight + fit.bottomGap).dp.toPx()
-                            },
+                            .padding(bottom = fit.bottomGap.dp + bannerSpace.dp),
                     )
+                    }
                 }
-                RemoteNoticeHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = fit.bottomGap.dp + bannerSpace.dp),
-                )
             }
         }
     }
@@ -634,6 +678,7 @@ private fun DeviceHeader(
             RemoteTapTarget(
                 description = "Power",
                 onClick = { onCommand(RemoteCommand.Power) },
+                haptic = Haptic.HEAVY,
                 modifier = Modifier.size(54.dp),
                 shape = CircleShape,
                 background = Brush.linearGradient(
@@ -727,6 +772,7 @@ private fun NavigationModeSelector(
     onModeChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = rememberRemoteHaptics()
     val position by animateFloatAsState(
         targetValue = if (touchpadEnabled) 1f else 0f,
         animationSpec = tween(NavigationAnimationMillis),
@@ -771,7 +817,12 @@ private fun NavigationModeSelector(
                     modifier = Modifier.weight(1f).fillMaxHeight().clip(CircleShape).selectable(
                         selected = selected,
                         role = Role.RadioButton,
-                        onClick = { if (!selected) onModeChange(isTouchpad) },
+                        onClick = {
+                            if (!selected) {
+                                haptics.play(Haptic.TOGGLE_ON)
+                                onModeChange(isTouchpad)
+                            }
+                        },
                     ),
                     horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1041,6 +1092,7 @@ private fun DPad(
             onStart = { viewModel.startHolding(RemoteCommand.Up) },
             onStop = viewModel::stopHolding,
             onAccessibleClick = { viewModel.send(RemoteCommand.Up) },
+            pace = HoldPace.NAVIGATION,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 12.dp)
@@ -1058,6 +1110,7 @@ private fun DPad(
             onStart = { viewModel.startHolding(RemoteCommand.Left) },
             onStop = viewModel::stopHolding,
             onAccessibleClick = { viewModel.send(RemoteCommand.Left) },
+            pace = HoldPace.NAVIGATION,
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .width(arrowWidth)
@@ -1074,6 +1127,7 @@ private fun DPad(
             onStart = { viewModel.startHolding(RemoteCommand.Right) },
             onStop = viewModel::stopHolding,
             onAccessibleClick = { viewModel.send(RemoteCommand.Right) },
+            pace = HoldPace.NAVIGATION,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .width(arrowWidth)
@@ -1090,6 +1144,7 @@ private fun DPad(
             onStart = { viewModel.startHolding(RemoteCommand.Down) },
             onStop = viewModel::stopHolding,
             onAccessibleClick = { viewModel.send(RemoteCommand.Down) },
+            pace = HoldPace.NAVIGATION,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 12.dp)
@@ -1102,15 +1157,11 @@ private fun DPad(
                 pressed = pressed,
             )
         }
-        RemoteTapTarget(
-            description = "OK",
-            onClick = { viewModel.send(RemoteCommand.Select) },
+        OkButton(
+            viewModel = viewModel,
             modifier = Modifier
                 .size(centerSize)
                 .align(Alignment.Center),
-            shape = CircleShape,
-            background = surfaceBrush(),
-            border = RemoteBorder.copy(alpha = 0.78f),
         ) {
             Text(
                 text = "OK",
@@ -1129,6 +1180,10 @@ private fun Touchpad(
 ) {
     val feedback = remoteClickFeedback()
     val currentFeedback by rememberUpdatedState(feedback)
+    val haptics = rememberRemoteHaptics()
+    val currentHaptics by rememberUpdatedState(haptics)
+    val appRepeats by rememberUpdatedState(LocalAppRepeats.current)
+    val tickScope = rememberCoroutineScope()
     val thresholdPx = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
     Box(
         modifier = modifier
@@ -1139,16 +1194,34 @@ private fun Touchpad(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
-                    var holding = false
+                    val longPressAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+                    var gesture = PadGesture.PENDING
+                    var ticks: Job? = null
                     try {
                         while (true) {
-                            val event = awaitPointerEvent()
+                            val event = if (gesture == PadGesture.PENDING) {
+                                withTimeoutOrNull((longPressAt - SystemClock.uptimeMillis()).coerceAtLeast(0L)) {
+                                    awaitPointerEvent()
+                                } ?: run {
+                                    // Held still: OK is held down on the TV until the finger lifts.
+                                    gesture = PadGesture.OK_HOLD
+                                    currentHaptics.play(Haptic.LONG_PRESS)
+                                    viewModel.startHolding(RemoteCommand.Select)
+                                    null
+                                }
+                            } else {
+                                awaitPointerEvent()
+                            } ?: continue
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (change.isConsumed) break
                             change.consume()
 
-                            if (!holding) {
-                                val delta = change.position - down.position
+                            val delta = change.position - down.position
+                            // Moving cancels the OK hold; from then on it can only become a swipe.
+                            if (gesture == PadGesture.PENDING && delta.getDistance() > viewConfiguration.touchSlop) {
+                                gesture = PadGesture.MOVING
+                            }
+                            if (gesture == PadGesture.MOVING) {
                                 val horizontal = abs(delta.x) >= abs(delta.y)
                                 val distance = if (horizontal) abs(delta.x) else abs(delta.y)
                                 if (distance >= thresholdPx) {
@@ -1157,14 +1230,19 @@ private fun Touchpad(
                                     } else {
                                         if (delta.y > 0) RemoteCommand.Down else RemoteCommand.Up
                                     }
-                                    currentFeedback()
+                                    // The swipe catches with a firmer tick, then each repeat ticks lightly.
+                                    currentHaptics.play(Haptic.SWIPE_START)
                                     viewModel.startHolding(command)
-                                    holding = true
+                                    gesture = PadGesture.SWIPE
+                                    if (appRepeats) {
+                                        ticks = tickScope.launch { currentHaptics.tickWhileHeld(HoldPace.NAVIGATION) }
+                                    }
                                 }
                             }
 
                             if (!change.pressed) {
-                                if (!holding && change.position.isInside(size)) {
+                                val isTap = gesture == PadGesture.PENDING || gesture == PadGesture.MOVING
+                                if (isTap && change.position.isInside(size)) {
                                     currentFeedback()
                                     viewModel.send(RemoteCommand.Select)
                                 }
@@ -1172,7 +1250,15 @@ private fun Touchpad(
                             }
                         }
                     } finally {
-                        if (holding) viewModel.stopHolding()
+                        ticks?.cancel()
+                        when (gesture) {
+                            PadGesture.SWIPE -> viewModel.stopHolding()
+                            PadGesture.OK_HOLD -> {
+                                currentHaptics.play(Haptic.RELEASE)
+                                viewModel.stopHolding()
+                            }
+                            else -> Unit
+                        }
                     }
                 }
             }
@@ -1214,10 +1300,17 @@ private fun Touchpad(
 private fun UtilityBar(
     showMute: Boolean,
     showSource: Boolean,
+    showType: Boolean,
+    canType: Boolean,
+    typingTv: TvDevice?,
+    tvTextBox: TvTextBox?,
+    onTypeUnavailable: () -> Unit,
     onCommand: (RemoteCommand) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var typeDialogOpen by remember { mutableStateOf(false) }
+    // Typing needs a connected TV; the box closes if the connection drops.
+    LaunchedEffect(canType) { if (!canType) typeDialogOpen = false }
 
     Row(
         modifier = modifier
@@ -1240,7 +1333,7 @@ private fun UtilityBar(
                     modifier = Modifier.size(30.dp),
                 )
             }
-            UtilityDivider()
+            if (showSource || showType) UtilityDivider()
         }
         if (showSource) {
             UtilityAction(
@@ -1256,25 +1349,30 @@ private fun UtilityBar(
                     modifier = Modifier.size(28.dp),
                 )
             }
-            UtilityDivider()
+            if (showType) UtilityDivider()
         }
-        UtilityAction(
-            description = "Type text",
-            onClick = { typeDialogOpen = true },
-            modifier = Modifier.weight(1f),
-            label = "Type",
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Keyboard,
-                contentDescription = null,
-                tint = RemoteText,
-                modifier = Modifier.size(28.dp),
-            )
+        if (showType) {
+            UtilityAction(
+                description = "Type text",
+                onClick = { if (canType) typeDialogOpen = true else onTypeUnavailable() },
+                modifier = Modifier.weight(1f),
+                label = "Type",
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Keyboard,
+                    contentDescription = null,
+                    tint = RemoteText,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
         }
     }
 
     if (typeDialogOpen) {
-        TypeTextDialog(
+        TypeDialog(
+            tvName = typingTv?.name,
+            platform = typingTv?.platform,
+            textBox = tvTextBox,
             onSend = { text -> onCommand(RemoteCommand.SendText(text)) },
             onEnter = { text ->
                 onCommand(RemoteCommand.Enter(text))
@@ -1331,108 +1429,21 @@ private fun UtilityDivider() {
 }
 
 @Composable
-private fun TypeTextDialog(
-    onSend: (String) -> Unit,
-    onEnter: (String) -> Unit,
-    onDelete: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val feedback = remoteClickFeedback()
-    var value by rememberSaveable { mutableStateOf("") }
-    fun sendDraft() {
-        if (value.isNotBlank()) {
-            onSend(value)
-            value = ""
-        }
-    }
-    val dialogShape = RoundedCornerShape(28.dp)
-    AlertDialog(
-        modifier = Modifier.border(
-            1.dp,
-            RemoteBorder.copy(alpha = 0.88f),
-            dialogShape,
-        ),
-        onDismissRequest = onDismiss,
-        shape = dialogShape,
-        containerColor = Color(0xF011121E),
-        tonalElevation = 0.dp,
-        title = {
-            KeepDialogFullScreen()
-            Text("Type to TV")
-        },
-        text = {
-            ResizeDialogForKeyboard()
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { value = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("Text") },
-                    trailingIcon = {
-                        IconButton(onClick = {
-                            feedback()
-                            onDelete()
-                        }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Backspace,
-                                contentDescription = "Delete character on TV",
-                            )
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Text,
-                        imeAction = ImeAction.Send,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            if (value.isNotBlank()) {
-                                feedback()
-                                sendDraft()
-                            }
-                        },
-                    ),
-                )
-                OutlinedButton(
-                    onClick = {
-                        feedback()
-                        sendDraft()
-                    },
-                    enabled = value.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Send text")
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                feedback()
-                onEnter(value)
-            }) {
-                Text("Enter")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
-        },
-    )
-}
-
-@Composable
 private fun HoldTarget(
     description: String,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onAccessibleClick: () -> Unit,
     modifier: Modifier = Modifier,
+    pace: HoldPace = HoldPace.STEADY,
     content: @Composable (pressed: Boolean) -> Unit,
 ) {
     var pressed by remember { mutableStateOf(false) }
     val feedback = remoteClickFeedback()
     val currentFeedback by rememberUpdatedState(feedback)
+    val haptics = rememberRemoteHaptics()
+    val appRepeats = LocalAppRepeats.current
+    val tickScope = rememberCoroutineScope()
     val currentOnStart by rememberUpdatedState(onStart)
     val currentOnStop by rememberUpdatedState(onStop)
     Box(
@@ -1441,11 +1452,14 @@ private fun HoldTarget(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var started = false
+                    var ticks: Job? = null
                     try {
                         pressed = true
                         started = true
                         currentFeedback()
                         currentOnStart()
+                        // Each repeat ticks lightly, in step with the TV, so holding feels alive.
+                        if (appRepeats) ticks = tickScope.launch { haptics.tickWhileHeld(pace) }
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -1453,6 +1467,7 @@ private fun HoldTarget(
                             change.consume()
                         }
                     } finally {
+                        ticks?.cancel()
                         pressed = false
                         if (started) currentOnStop()
                     }
@@ -1470,6 +1485,153 @@ private fun HoldTarget(
         contentAlignment = Alignment.Center,
     ) {
         content(pressed)
+    }
+}
+
+/** What a touch on the touchpad has turned into so far. Each touch becomes only one of them. */
+private enum class PadGesture {
+    /** Just touched: a tap, or an OK hold if it stays still long enough. */
+    PENDING,
+
+    /** Moved, so no OK hold; a tap if it lifts soon, a swipe if it goes far enough. */
+    MOVING,
+
+    /** Swiping, repeating an arrow until it lifts. */
+    SWIPE,
+
+    /** Holding OK down on the TV until it lifts. */
+    OK_HOLD,
+}
+
+/**
+ * The D-pad's OK: a tap presses OK, and holding it holds OK down on the TV, such as to open an
+ * item's options. Sliding off the button before the hold cancels the press.
+ */
+@Composable
+private fun OkButton(
+    viewModel: RemoteViewModel,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    PressOrHoldButton(
+        description = "OK",
+        holdLabel = "Hold OK",
+        onTap = { viewModel.send(RemoteCommand.Select) },
+        onHoldStart = { viewModel.startHolding(RemoteCommand.Select) },
+        onHoldEnd = viewModel::stopHolding,
+        modifier = modifier,
+        shape = CircleShape,
+        background = surfaceBrush(),
+        border = RemoteBorder.copy(alpha = 0.78f),
+        content = content,
+    )
+}
+
+/**
+ * A button that does one thing when tapped and another when held, like the TV remote's OK and
+ * Power. The hold starts after the phone's long-press delay with a firm buzz, and lasts until the
+ * finger lifts. Sliding off the button before then cancels the press. When [holdable] is false,
+ * any press is a tap.
+ */
+@Composable
+private fun PressOrHoldButton(
+    description: String,
+    holdLabel: String,
+    onTap: () -> Unit,
+    onHoldStart: () -> Unit,
+    onHoldEnd: () -> Unit,
+    modifier: Modifier = Modifier,
+    holdable: Boolean = true,
+    tapHaptic: Haptic = Haptic.TAP,
+    shape: androidx.compose.ui.graphics.Shape,
+    background: Brush,
+    border: Color,
+    content: @Composable () -> Unit,
+) {
+    val haptics = rememberRemoteHaptics()
+    val currentHaptics by rememberUpdatedState(haptics)
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnHoldStart by rememberUpdatedState(onHoldStart)
+    val currentOnHoldEnd by rememberUpdatedState(onHoldEnd)
+    val canHold by rememberUpdatedState(holdable)
+    var pressed by remember { mutableStateOf(false) }
+    var holding by remember { mutableStateOf(false) }
+    val glowAlpha by animateFloatAsState(
+        targetValue = when {
+            holding -> 0.2f
+            pressed -> 0.12f
+            else -> 0f
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "pressOrHoldGlow",
+    )
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(background)
+            .background(RemoteAccent.copy(alpha = glowAlpha), shape)
+            .border(1.dp, border, shape)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    pressed = true
+                    val longPressAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+                    try {
+                        while (true) {
+                            val event = if (!holding && canHold) {
+                                withTimeoutOrNull((longPressAt - SystemClock.uptimeMillis()).coerceAtLeast(0L)) {
+                                    awaitPointerEvent()
+                                } ?: run {
+                                    holding = true
+                                    currentHaptics.play(Haptic.LONG_PRESS)
+                                    currentOnHoldStart()
+                                    null
+                                }
+                            } else {
+                                awaitPointerEvent()
+                            } ?: continue
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed || !change.position.isInside(size)) break
+                            change.consume()
+                            if (!change.pressed) {
+                                if (!holding) {
+                                    currentHaptics.play(tapHaptic)
+                                    currentOnTap()
+                                }
+                                break
+                            }
+                        }
+                    } finally {
+                        if (holding) {
+                            currentHaptics.play(Haptic.RELEASE)
+                            currentOnHoldEnd()
+                        }
+                        holding = false
+                        pressed = false
+                    }
+                }
+            }
+            .semantics {
+                role = Role.Button
+                contentDescription = description
+                onClick(label = description) {
+                    haptics.play(tapHaptic)
+                    onTap()
+                    true
+                }
+                if (holdable) {
+                    onLongClick(label = holdLabel) {
+                        haptics.play(Haptic.LONG_PRESS)
+                        onHoldStart()
+                        onHoldEnd()
+                        true
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }
 
@@ -1512,9 +1674,10 @@ private fun RemoteTapTarget(
     background: Brush,
     border: Color,
     enabled: Boolean = true,
+    haptic: Haptic = Haptic.TAP,
     content: @Composable () -> Unit,
 ) {
-    val feedback = remoteClickFeedback()
+    val feedback = remoteClickFeedback(haptic)
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val glowAlpha by animateFloatAsState(
@@ -1546,15 +1709,10 @@ private fun RemoteTapTarget(
     }
 }
 
-private val LocalRemoteVibration = staticCompositionLocalOf { true }
-
 @Composable
-private fun remoteClickFeedback(): () -> Unit {
-    val enabled = LocalRemoteVibration.current
-    val view = LocalView.current
-    return {
-        if (enabled) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-    }
+private fun remoteClickFeedback(haptic: Haptic = Haptic.TAP): () -> Unit {
+    val haptics = rememberRemoteHaptics()
+    return { haptics.play(haptic) }
 }
 
 private fun surfaceBrush(): Brush = Brush.linearGradient(

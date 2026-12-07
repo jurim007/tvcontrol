@@ -1,8 +1,9 @@
-Welcome to TVControl on Google Play!
+What's new in 4.4.0:
 
-• One remote for Android TV, Google TV, LG webOS, Samsung and Roku TVs
-• D-pad or touchpad, with hold to repeat
-• Up to eight app shortcuts for each TV
-• Type and voice search from your phone
-• Choose which buttons you see; the remote always fits your screen
-• Every feature is free. An optional one-time purchase removes the support banner.
+• Hold OK for a long press, on the D-pad and the touchpad
+• Holding an arrow or a swipe speeds up smoothly the longer you hold
+• A new Type box: paste, clear, and hold delete to keep deleting
+• Keep screen on: the phone won't lock, and the remote dims until you touch it
+• Hide Type, or the whole bottom bar, in Remote layout
+• A distinct, light vibration for each kind of action
+• Fixes: the shortcut menu no longer makes settings jump, and Type asks you to connect first

@@ -2,6 +2,7 @@ package app.juropolis.tvcontrol.data.protocol
 
 import android.view.inputmethod.EditorInfo
 import app.juropolis.tvcontrol.domain.RemoteCommand
+import app.juropolis.tvcontrol.domain.TvTextBox
 import java.security.MessageDigest
 import java.security.interfaces.RSAPublicKey
 
@@ -293,13 +294,19 @@ internal data class TvImeField(
     val selectionStart: Int = 0,
     val selectionEnd: Int = 0,
     val editorAction: Int? = null,
+    /** Whether the TV has reported the text box's cursor yet. */
+    val cursorReported: Boolean = false,
 ) {
+    val textBox: TvTextBox?
+        get() = if (cursorReported) TvTextBox(selectionStart, selectionEnd) else null
+
     fun withTextStatus(status: ByteArray): TvImeField {
         val fields = ProtoWire.parse(status)
         return withSelection(fields.intField(3), fields.intField(4)).copy(counter = fields.intField(1))
     }
 
     fun withSelection(start: Int, end: Int): TvImeField = copy(
+        cursorReported = true,
         selectionStart = minOf(start, end).coerceAtLeast(0),
         selectionEnd = maxOf(start, end).coerceAtLeast(0),
     )

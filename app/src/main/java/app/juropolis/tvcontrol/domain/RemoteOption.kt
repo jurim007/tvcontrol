@@ -13,12 +13,14 @@ enum class RemoteOption(
     CHANNEL("show_channel"),
     MUTE("show_mute"),
     SOURCE("show_source"),
+    TYPE("show_type"),
     SHORTCUTS("show_shortcuts"),
     NAVIGATION_SELECTOR("show_navigation_mode_selector"),
     TV_TYPE_BADGE("show_tv_type_badge"),
     MICROPHONE("show_microphone"),
     PHONE_VOLUME("phone_controls_tv_volume", enabledByDefault = false),
     VIBRATION("remote_button_vibration", perTv = false),
+    KEEP_SCREEN_ON("keep_screen_on", enabledByDefault = false, perTv = false),
     ;
 
     companion object {

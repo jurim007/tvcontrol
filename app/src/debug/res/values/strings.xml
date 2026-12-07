@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tells the test build apart from the Google Play version on the phone. -->
+    <string name="app_name">TVControl Dev</string>
+</resources>

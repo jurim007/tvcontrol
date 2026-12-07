@@ -3,6 +3,7 @@ package app.juropolis.tvcontrol
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -20,6 +21,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.juropolis.tvcontrol.domain.RemoteCommand
 import app.juropolis.tvcontrol.ui.RemoteViewModel
+import app.juropolis.tvcontrol.ui.RemoteActivity
 import app.juropolis.tvcontrol.ui.RemoteScreen
 import app.juropolis.tvcontrol.ui.SupportViewModel
 import app.juropolis.tvcontrol.ui.theme.TVControlTheme
@@ -66,6 +68,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        RemoteActivity.onTouch(event)
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        // Keys such as the phone's volume buttons count as using the remote, for Keep screen on.
+        RemoteActivity.mark()
     }
 
     override fun onResume() {

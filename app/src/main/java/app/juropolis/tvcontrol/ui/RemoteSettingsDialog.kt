@@ -65,6 +65,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.State
@@ -163,9 +164,11 @@ fun RemoteSettingsDialog(
         rememberScrollState()
     }
     var viewport by remember { mutableStateOf(Rect.Zero) }
+    val menu = remember { InWindowMenuState() }
     val editing = addingShortcut || editingShortcut != null
     val goBack = {
         when {
+            menu.isOpen -> menu.close()
             editing -> {
                 addingShortcut = false
                 editingPackageName = null
@@ -181,6 +184,11 @@ fun RemoteSettingsDialog(
         ResizeDialogForKeyboard()
         KeepDialogFullScreen()
         SizeDialogWindow()
+        InWindowMenuHost(menu) {
+        CompositionLocalProvider(
+            LocalInWindowMenu provides menu,
+            LocalRemoteVibration provides (RemoteOption.VIBRATION in options),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -352,6 +360,11 @@ fun RemoteSettingsDialog(
                                 title = "Vibrate on button press",
                                 enabled = RemoteOption.VIBRATION in options,
                             ) { onOptionChange(RemoteOption.VIBRATION, it) }
+                            SettingsToggle(
+                                title = "Keep screen on",
+                                detail = "While connected, the phone doesn’t lock and the remote dims after 30 seconds untouched. A touch wakes it.",
+                                enabled = RemoteOption.KEEP_SCREEN_ON in options,
+                            ) { onOptionChange(RemoteOption.KEEP_SCREEN_ON, it) }
                         }
                     }
                 }
@@ -368,6 +381,8 @@ fun RemoteSettingsDialog(
                     TextButton(onClick = onDismiss) { Text("Done") }
                 }
             }
+        }
+        }
         }
     }
     removeShortcut?.let { shortcut ->
@@ -423,6 +438,7 @@ private val CONTROL_OPTIONS = listOf(
     RemoteOption.CHANNEL to "Show channel buttons",
     RemoteOption.MUTE to "Show Mute",
     RemoteOption.SOURCE to "Show Source",
+    RemoteOption.TYPE to "Show Type",
     RemoteOption.SHORTCUTS to "Show app shortcuts",
     RemoteOption.MICROPHONE to "Show microphone",
 )
@@ -432,7 +448,7 @@ private fun SettingsOverview(shortcutCount: Int, connectionDescription: String, 
     val summaries = mapOf(
         SettingsPage.LAYOUT to "Choose which controls appear",
         SettingsPage.SHORTCUTS to "$shortcutCount of $MAX_TV_SHORTCUTS shortcuts",
-        SettingsPage.BEHAVIOR to "Phone volume keys and vibration",
+        SettingsPage.BEHAVIOR to "Volume keys, vibration and screen",
         SettingsPage.DEVICES to connectionDescription,
     )
     SettingsPage.entries.chunked(3).forEachIndexed { group, pages ->
@@ -576,10 +592,14 @@ private fun SettingsToggle(
     detail: String? = null,
     onChange: (Boolean) -> Unit,
 ) {
+    val haptics = rememberRemoteHaptics()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .toggleable(value = enabled, role = Role.Switch, onValueChange = onChange)
+            .toggleable(value = enabled, role = Role.Switch, onValueChange = {
+                haptics.play(if (it) Haptic.TOGGLE_ON else Haptic.TOGGLE_OFF)
+                onChange(it)
+            })
             .heightIn(min = 48.dp)
             .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -890,6 +910,7 @@ private fun ReorderableShortcuts(
     onRemove: (TvAppShortcut) -> Unit,
 ) {
     val currentOnReorder by rememberUpdatedState(onReorder)
+    val currentHaptics by rememberUpdatedState(rememberRemoteHaptics())
     val density = LocalDensity.current
     val rowHeight = with(density) { ShortcutRowHeight.roundToPx().toFloat() }
     val edgeSize = with(density) { 48.dp.toPx() }
@@ -930,13 +951,22 @@ private fun ReorderableShortcuts(
                     val firstDrag = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
                     var active = ShortcutDrag(origin, startY, firstDrag.position.y + listTop, startScroll)
                     drag = active
+                    currentHaptics.play(Haptic.PICK_UP)
+                    var slot = origin
                     try {
                         val dropped = verticalDrag(firstDrag.id) { change ->
                             active = active.copy(pointerY = change.position.y + listTop)
                             drag = active
                             change.consume()
+                            // A small tick each time the shortcut moves past another one.
+                            val nowSlot = (active.top(rowHeight, scrollState.value, order.lastIndex) / rowHeight).roundToInt()
+                            if (nowSlot != slot) {
+                                slot = nowSlot
+                                currentHaptics.play(Haptic.DRAG_TICK)
+                            }
                         }
                         if (dropped) {
+                            currentHaptics.play(Haptic.DROP)
                             val destination = (active.top(rowHeight, scrollState.value, order.lastIndex) / rowHeight)
                                 .roundToInt()
                             if (destination != origin) {
@@ -1023,10 +1053,16 @@ private fun ShortcutSettingsRow(
             .height(ShortcutRowHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        var menuOpen by remember { mutableStateOf(false) }
+        val menu = LocalInWindowMenu.current
         var tapPosition by remember { mutableStateOf<Offset?>(null) }
         var rowSize by remember { mutableStateOf(IntSize.Zero) }
-        Box(Modifier.weight(1f).onSizeChanged { rowSize = it }) {
+        var rowOrigin by remember { mutableStateOf(Offset.Zero) }
+        Box(
+            Modifier
+                .weight(1f)
+                .onSizeChanged { rowSize = it }
+                .onGloballyPositioned { rowOrigin = it.positionInRoot() },
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth().fillMaxHeight()
                     .pointerInput(shortcut.packageName) {
@@ -1039,7 +1075,15 @@ private fun ShortcutSettingsRow(
                     }
                     .clickable(
                         onClickLabel = "Manage ${shortcut.name}",
-                        onClick = { if (canOpenMenu()) menuOpen = true },
+                        onClick = {
+                            if (canOpenMenu() && menu != null) {
+                                val point = tapPosition ?: Offset(rowSize.width / 2f, rowSize.height / 2f)
+                                menu.open(
+                                    anchor = rowOrigin + point,
+                                    actions = listOf(MenuAction("Edit", onEdit), MenuAction("Remove", onRemove)),
+                                )
+                            }
+                        },
                     ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1049,39 +1093,7 @@ private fun ShortcutSettingsRow(
                     Text(shortcut.packageName, color = RemoteMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
             }
-            if (menuOpen) {
-                Box(Modifier.absoluteOffset {
-                    val point = tapPosition ?: Offset(rowSize.width / 2f, rowSize.height / 2f)
-                    IntOffset(point.x.roundToInt(), point.y.roundToInt())
-                }.size(0.dp)) {
-                    ShortcutActionsMenu(menuOpen, {
-                        menuOpen = false
-                        tapPosition = null
-                    }, onEdit, onRemove)
-                }
-            }
         }
-    }
-}
-
-@Composable
-internal fun ShortcutActionsMenu(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
-    onEdit: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(16.dp),
-        containerColor = RemoteSurface,
-        border = BorderStroke(1.dp, RemoteBorder),
-        tonalElevation = 0.dp,
-    ) {
-        KeepPopupFullScreen()
-        DropdownMenuItem(text = { Text("Edit") }, onClick = { onDismiss(); onEdit() })
-        DropdownMenuItem(text = { Text("Remove") }, onClick = { onDismiss(); onRemove() })
     }
 }
 

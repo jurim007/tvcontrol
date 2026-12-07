@@ -9,6 +9,7 @@ import app.juropolis.tvcontrol.data.net.PinnedTrustManager
 import app.juropolis.tvcontrol.data.net.WakeOnLan
 import app.juropolis.tvcontrol.data.net.pinnedHttpClient
 import app.juropolis.tvcontrol.data.protocol.TvRemoteProtocol
+import app.juropolis.tvcontrol.domain.HoldPace
 import app.juropolis.tvcontrol.domain.RemoteCommand
 import app.juropolis.tvcontrol.domain.RemoteController
 import app.juropolis.tvcontrol.domain.TvAppCatalog
@@ -385,11 +386,15 @@ class WebOsRemoteController(context: Context) : RemoteController {
                 return
             }
             activeHoldId = holdId
+            // LG TVs can't hold OK down from the phone, so holding it is one normal OK press.
+            if (command == RemoteCommand.Select) return
             holdingJob = scope.launch {
-                delay(HOLD_INITIAL_DELAY_MS)
+                val pace = HoldPace.of(command)
+                delay(pace.initialDelayMs)
+                val repeatStart = System.nanoTime()
                 while (activeHoldId == holdId) {
                     outgoing.trySend(OutgoingAction(current, command, holdId))
-                    delay(HOLD_REPEAT_INTERVAL_MS)
+                    delay(pace.intervalAt((System.nanoTime() - repeatStart) / 1_000_000))
                 }
             }
         }
@@ -803,8 +808,6 @@ class WebOsRemoteController(context: Context) : RemoteController {
         private const val WAKE_ATTEMPTS = 10
         private const val POWER_OFF_GRACE_MS = 15_000L
         private const val LIVENESS_TIMEOUT_MS = 2_500L
-        private const val HOLD_INITIAL_DELAY_MS = 420L
-        private const val HOLD_REPEAT_INTERVAL_MS = 145L
 
         const val SUPPORTED_FEATURES =
             TvRemoteProtocol.FEATURE_KEY or

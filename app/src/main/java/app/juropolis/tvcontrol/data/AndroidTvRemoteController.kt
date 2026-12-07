@@ -9,11 +9,13 @@ import android.util.Log
 import app.juropolis.tvcontrol.data.protocol.ProtoWire
 import app.juropolis.tvcontrol.data.protocol.TvRemoteProtocol
 import app.juropolis.tvcontrol.data.protocol.TvImeField
+import app.juropolis.tvcontrol.domain.HoldPace
 import app.juropolis.tvcontrol.domain.RemoteCommand
 import app.juropolis.tvcontrol.domain.RemoteController
 import app.juropolis.tvcontrol.domain.TvConnectionPhase
 import app.juropolis.tvcontrol.domain.TvConnectionState
 import app.juropolis.tvcontrol.domain.TvDevice
+import app.juropolis.tvcontrol.domain.TvTextBox
 import java.io.EOFException
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -96,11 +98,19 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
     private var activeFeatures = 0
     @Volatile
     private var activeHoldId: Long? = null
+    /** Lets go of a long-pressed key when the hold ends. */
+    private var longPressed: OutgoingAction? = null
     @Volatile
     private var pairingGeneration = 0L
     private var connectionGeneration = 0L
     @Volatile
     private var imeField: TvImeField? = null
+        set(value) {
+            field = value
+            mutableTextBox.value = value?.textBox
+        }
+    private val mutableTextBox = MutableStateFlow<TvTextBox?>(null)
+    override val textBox: StateFlow<TvTextBox?> = mutableTextBox.asStateFlow()
     /** When the TV last sent anything; it pings regularly while the connection is healthy. */
     @Volatile
     private var lastReceivedAt = 0L
@@ -572,13 +582,26 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
             }
 
             clearHoldLocked()
+            if (command in LONG_PRESS_KEYS) {
+                // OK is held down on the TV until it's let go, like holding the TV remote's OK,
+                // so apps see a real long press instead of repeated presses.
+                if (outgoing.trySend(OutgoingAction(socket, command, direction = TvRemoteProtocol.DIRECTION_START_LONG)).isFailure) {
+                    emitMessage("The button press could not be queued.")
+                    return
+                }
+                activeHoldId = holdId
+                longPressed = OutgoingAction(socket, command, direction = TvRemoteProtocol.DIRECTION_END_LONG)
+                return
+            }
             if (outgoing.trySend(OutgoingAction(socket, command)).isFailure) {
                 emitMessage("The button press could not be queued.")
                 return
             }
             activeHoldId = holdId
             holdingJob = scope.launch {
-                delay(HOLD_INITIAL_DELAY_MS)
+                val pace = HoldPace.of(command)
+                delay(pace.initialDelayMs)
+                val repeatStart = System.nanoTime()
                 var queueOverflowReported = false
                 while (activeHoldId == holdId) {
                     val repeat = OutgoingAction(socket, command, holdId)
@@ -586,7 +609,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
                         emitMessage("The TV is not responding quickly; held-command repeats are being skipped.")
                         queueOverflowReported = true
                     }
-                    delay(HOLD_REPEAT_INTERVAL_MS)
+                    delay(pace.intervalAt((System.nanoTime() - repeatStart) / 1_000_000))
                 }
             }
         }
@@ -602,6 +625,8 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         activeHoldId = null
         holdingJob?.cancel()
         holdingJob = null
+        longPressed?.let(outgoing::trySend)
+        longPressed = null
     }
 
     override fun close() {
@@ -624,7 +649,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         }
 
         try {
-            sendCommand(action.socket, action.command)
+            sendCommand(action.socket, action.command, action.direction)
         } catch (error: IOException) {
             handleConnectionLoss(action.socket, device, error)
         } catch (error: IllegalArgumentException) {
@@ -632,7 +657,11 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         }
     }
 
-    private fun sendCommand(socket: SSLSocket, command: RemoteCommand) {
+    private fun sendCommand(
+        socket: SSLSocket,
+        command: RemoteCommand,
+        direction: Long = TvRemoteProtocol.DIRECTION_SHORT,
+    ) {
         when (command) {
             is RemoteCommand.SendText -> sendText(socket, command.text)
 
@@ -655,7 +684,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
                 }
             }
 
-            else -> sendKey(socket, command)
+            else -> sendKey(socket, command, direction)
         }
     }
 
@@ -668,12 +697,16 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         return true
     }
 
-    private fun sendKey(socket: SSLSocket, command: RemoteCommand) {
+    private fun sendKey(
+        socket: SSLSocket,
+        command: RemoteCommand,
+        direction: Long = TvRemoteProtocol.DIRECTION_SHORT,
+    ) {
         val keyCode = TvRemoteProtocol.keyCode(command) ?: return
         if (!supportsCommand(command)) {
             emitMessage("This TV does not support that remote command.")
         } else {
-            writeMessage(socket, TvRemoteProtocol.keyCommand(keyCode, TvRemoteProtocol.DIRECTION_SHORT))
+            writeMessage(socket, TvRemoteProtocol.keyCommand(keyCode, direction))
         }
     }
 
@@ -984,6 +1017,8 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         val socket: SSLSocket,
         val command: RemoteCommand,
         val repeatHoldId: Long? = null,
+        /** A normal press, or the start or end of a long press. */
+        val direction: Long = TvRemoteProtocol.DIRECTION_SHORT,
     )
 
     private class PinnedTvTrustManager(
@@ -1027,8 +1062,6 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         const val CONNECT_TIMEOUT_MS = 6_000
         const val SOCKET_TIMEOUT_MS = 12_000
         const val PAIRING_PIN_TIMEOUT_MS = 120_000
-        const val HOLD_INITIAL_DELAY_MS = 420L
-        const val HOLD_REPEAT_INTERVAL_MS = 145L
         const val MAX_HANDSHAKE_MESSAGES = 12
         const val RECONNECT_DELAY_MS = 2_000L
         const val MAX_RECONNECT_ATTEMPTS = 5
@@ -1036,6 +1069,9 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         const val VOICE_RESPONSE_TIMEOUT_MS = 2_500L
         const val VOICE_ENDPOINT_TIMEOUT_MS = 3_000L
         const val VOICE_RESULT_GRACE_MS = 2_000L
+        /** Keys held down on the TV for as long as they're held, instead of repeating. */
+        val LONG_PRESS_KEYS = setOf(RemoteCommand.Select)
+
         const val SUPPORTED_FEATURES =
             TvRemoteProtocol.FEATURE_PING or
                 TvRemoteProtocol.FEATURE_KEY or

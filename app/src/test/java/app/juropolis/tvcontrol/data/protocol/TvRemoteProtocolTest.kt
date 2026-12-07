@@ -21,12 +21,12 @@ class TvRemoteProtocolTest {
         val opened = ProtoWriter().bytes(20, ProtoWriter().bytes(1, editor)
             .bytes(2, initialStatus).build()).build()
         val field = TvRemoteProtocol.updateImeField(opened, null)
-        assertEquals(TvImeField(42, 6, 2, 2), field)
+        assertEquals(TvImeField(42, 6, 2, 2, cursorReported = true), field)
 
         val newStatus = ProtoWriter().int(1, 7).int(3, 4).int(4, 1).build()
         val update = ProtoWriter().bytes(22, ProtoWriter().bytes(2, newStatus).build()).build()
         val updated = TvRemoteProtocol.updateImeField(update, field)
-        assertEquals(TvImeField(42, 7, 1, 4), updated)
+        assertEquals(TvImeField(42, 7, 1, 4, cursorReported = true), updated)
         assertArrayEquals(
             byteArrayOf(
                 0xaa.toByte(), 1, 23, 0x08, 42, 0x10, 7,

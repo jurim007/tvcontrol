@@ -14,6 +14,7 @@ import app.juropolis.tvcontrol.domain.RemoteController
 import app.juropolis.tvcontrol.domain.TvConnectionPhase
 import app.juropolis.tvcontrol.domain.TvConnectionState
 import app.juropolis.tvcontrol.domain.TvDevice
+import app.juropolis.tvcontrol.domain.TvTextBox
 import app.juropolis.tvcontrol.domain.TvPlatform
 import app.juropolis.tvcontrol.domain.findRelocatedTv
 import java.io.IOException
@@ -70,6 +71,11 @@ class TvRemoteRouter(context: Context) : RemoteController {
                 TvConnectionState(TvConnectionPhase.CONNECTING, it, "Reconnecting to ${it.name}…")
             } ?: states[platforms.indexOf(platform)]
         }.stateIn(scope, SharingStarted.Eagerly, androidTv.connectionState.value)
+
+    override val textBox: StateFlow<TvTextBox?> =
+        combine(activePlatform, combine(controllers.values.map { it.textBox }) { it.toList() }) { platform, boxes ->
+            boxes[platforms.indexOf(platform)]
+        }.stateIn(scope, SharingStarted.Eagerly, null)
 
     override val discoveredDevices: StateFlow<List<TvDevice>> =
         combine(controllers.values.map { it.discoveredDevices }) { lists ->

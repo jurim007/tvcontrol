@@ -21,6 +21,8 @@ data class TvDevice(
     val macAddresses: List<String> = emptyList(),
     /** For Android-based TVs: true for Google TV, false for Android TV, null until detected. */
     val isGoogleTv: Boolean? = null,
+    /** For Android-based TVs: whether the TV takes voice search from the remote, null until connected. */
+    val hasVoice: Boolean? = null,
     /** A streaming player plugged into a TV, such as a Roku stick, which can't control the TV itself. */
     val isStreamingPlayer: Boolean = false,
     /**
@@ -43,6 +45,7 @@ data class TvDevice(
     val capabilities: Set<TvCapability>
         get() = when {
             isStreamingPlayer -> emptySet()
+            platform == TvPlatform.ANDROID_TV && hasVoice == false -> TvCapability.entries.toSet() - TvCapability.MICROPHONE
             platform == TvPlatform.ANDROID_TV -> TvCapability.entries.toSet()
             else -> TvCapability.entries.toSet() - TvCapability.MICROPHONE
         }

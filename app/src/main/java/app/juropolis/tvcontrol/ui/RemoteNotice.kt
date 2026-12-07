@@ -24,6 +24,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,8 +74,12 @@ internal fun noticeDuration(message: String): SnackbarDuration =
 /** Shows the app's messages as glass cards that match the remote, instead of plain snackbars. */
 @Composable
 internal fun RemoteNoticeHost(hostState: SnackbarHostState, modifier: Modifier = Modifier) {
+    val haptics = rememberRemoteHaptics()
     SnackbarHost(hostState = hostState, modifier = modifier) { data ->
-        RemoteNoticeCard(noticeOf(data.visuals.message), onDismiss = data::dismiss)
+        val notice = noticeOf(data.visuals.message)
+        // Problems get a short "reject" buzz, so they're noticed even without looking.
+        LaunchedEffect(data) { if (notice.kind != NoticeKind.INFO) haptics.play(Haptic.ERROR) }
+        RemoteNoticeCard(notice, onDismiss = data::dismiss)
     }
 }
 

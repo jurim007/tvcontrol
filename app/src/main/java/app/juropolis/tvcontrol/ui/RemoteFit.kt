@@ -47,6 +47,7 @@ internal fun fitRemote(
     showSelector: Boolean,
     reservedBottom: Float = 0f,
     minTopGap: Float = 10f,
+    showUtility: Boolean = true,
 ): RemoteMetrics {
     val sideWidth = (width * 0.18f).coerceIn(56f, 72f)
     val padNatural = width * 0.73f
@@ -64,8 +65,9 @@ internal fun fitRemote(
     val pad = Part(padNatural, minOf(150f, padNatural), Stage.PAD)
     val buttonRowGap = Part(14f, 8f, Stage.GAP)
     val button = Part((sideWidth + 4f).coerceAtMost(76f), 54f, Stage.CONTROL)
-    val utilityGap = Part(24f, 8f, Stage.GAP)
-    val utility = Part(72f, 54f, Stage.CONTROL)
+    // The bottom bar (Mute, Source, Type) disappears when all three are hidden.
+    val utilityGap = Part(if (showUtility) 24f else 0f, if (showUtility) 8f else 0f, Stage.GAP)
+    val utility = Part(if (showUtility) 72f else 0f, if (showUtility) 54f else 0f, Stage.CONTROL)
     val bottomGap = Part(edgeGap, 8f, Stage.GAP)
 
     val parts = listOf(
@@ -133,10 +135,11 @@ internal fun remoteScale(
     showSelector: Boolean,
     reservedBottom: Float = 0f,
     minTopGap: Float = 10f,
+    showUtility: Boolean = true,
 ): Float {
     fun fits(scale: Float): Boolean {
         val h = height / scale
-        val fit = fitRemote(h, width / scale, shortcutRows, showSelector, reservedBottom, minTopGap / scale)
+        val fit = fitRemote(h, width / scale, shortcutRows, showSelector, reservedBottom, minTopGap / scale, showUtility)
         return fit.totalHeight(shortcutRows) <= h - reservedBottom + 0.5f
     }
     if (fits(1f)) return 1f

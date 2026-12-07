@@ -48,6 +48,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     )
     val discoveredDevices = remoteController.discoveredDevices
     val connectionState = remoteController.connectionState
+    val textBox = remoteController.textBox
     val tclInputsTvIds = shortcutPreferences.tclInputsTvIds.stateIn(
         viewModelScope, SharingStarted.Eagerly, emptySet(),
     )
@@ -63,6 +64,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             connectionState.collect { state ->
                 saveDetectedShortcuts(state)
                 saveDetectedGoogleTv(state)
+                saveDetectedVoice(state)
             }
         }
     }
@@ -88,6 +90,20 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Remembers whether a connected Android-based TV takes voice search, to show or hide the microphone. */
+    private suspend fun saveDetectedVoice(state: TvConnectionState) {
+        val device = state.device ?: return
+        if (state.phase != TvConnectionPhase.CONNECTED || device.platform != TvPlatform.ANDROID_TV) return
+        val hasVoice = state.supportedFeatures and TvRemoteProtocol.VOICE_FEATURES == TvRemoteProtocol.VOICE_FEATURES
+        try {
+            shortcutPreferences.setHasVoice(device.id, hasVoice)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not save voice support", error)
+        }
+    }
+
     /** Gives a newly connected TV that lists its apps shortcuts for the apps it actually has. */
     private suspend fun saveDetectedShortcuts(state: TvConnectionState) {
         val device = state.device ?: return
@@ -102,6 +118,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         } catch (error: Exception) {
             reportFailure("Could not save the TV’s app shortcuts", error)
         }
+    }
+
+    /** Explains why the Type box didn't open: typing needs a connected TV. */
+    fun typingNeedsConnection() {
+        operationMessages.tryEmit("No TV connected\nConnect to your TV first, then tap Type to type on it.")
     }
 
     fun send(command: RemoteCommand) {

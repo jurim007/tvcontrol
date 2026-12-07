@@ -8,9 +8,11 @@ TVControl finds TVs on your Wi-Fi by itself, or you can add one by its IP addres
 
 NAVIGATE YOUR WAY
 • Classic D-pad, or a touchpad you swipe on.
-• Hold any direction, volume or channel button to keep going.
+• Hold any direction, volume or channel button to keep going. Arrows speed up smoothly the longer you hold.
+• Tap OK to select, or hold it for a long press, just like your TV's remote.
 • Back, Home, power, volume, channels, Mute and Source.
 • Use your phone's own volume keys to change the TV's volume.
+• A light, distinct vibration for every kind of action.
 
 YOUR APPS, ONE TAP AWAY
 • Up to eight app shortcuts for each TV, with real app logos.
@@ -19,10 +21,12 @@ YOUR APPS, ONE TAP AWAY
 
 TYPE AND TALK
 • Type on your TV with your phone's keyboard. No more picking letters with arrow keys.
+• Paste a link, or hold delete to clear a search fast.
 • Voice search with your phone's microphone on Android TV and Google TV.
 
 MAKE IT YOURS
-• Turn volume, channels, Mute, Source, shortcuts, the mic and the D-pad/touchpad switch on or off.
+• Turn volume, channels, Mute, Source, Type, shortcuts, the mic and the D-pad/touchpad switch on or off, or hide the whole bottom bar.
+• Keep screen on: the phone won't lock while you watch, and the remote dims until you touch it.
 • Each TV keeps its own layout.
 • The remote always fits on one screen. It never scrolls, and it shrinks to fit small phones, landscape and split screen.
 

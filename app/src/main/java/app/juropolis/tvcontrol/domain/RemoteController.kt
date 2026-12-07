@@ -8,6 +8,9 @@ interface RemoteController {
     val discoveredDevices: StateFlow<List<TvDevice>>
     val messages: SharedFlow<String>
 
+    /** The TV's text box while typing, or null when there's none or the TV doesn't report it. */
+    val textBox: StateFlow<TvTextBox?> get() = UnknownTextBox
+
     fun startDiscovery()
     fun stopDiscovery()
     /**

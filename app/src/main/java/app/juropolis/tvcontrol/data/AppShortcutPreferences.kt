@@ -164,9 +164,12 @@ class AppShortcutPreferences internal constructor(private val dataStore: DataSto
         }
         dataStore.edit { preferences ->
             val devices = preferences[SAVED_TVS]?.let(::decodeTvDevices).orEmpty()
-            // Pairing again doesn't repeat the Google TV detection, so keep the earlier result.
+            // Pairing again doesn't repeat the Google TV and voice detection, so keep the earlier results.
             val previous = devices.firstOrNull { it.id == device.id }
-            val saved = if (device.isGoogleTv == null) device.copy(isGoogleTv = previous?.isGoogleTv) else device
+            val saved = device.copy(
+                isGoogleTv = device.isGoogleTv ?: previous?.isGoogleTv,
+                hasVoice = device.hasVoice ?: previous?.hasVoice,
+            )
             preferences[SAVED_TVS] =
                 encodeTvDevices(devices.filterNot { it.id == device.id } + saved)
             if (preferences[layoutKey(saved)] == null) {
@@ -215,6 +218,17 @@ class AppShortcutPreferences internal constructor(private val dataStore: DataSto
             if (devices.none { it.id == deviceId && it.isGoogleTv != isGoogleTv }) return@edit
             preferences[SAVED_TVS] = encodeTvDevices(
                 devices.map { if (it.id == deviceId) it.copy(isGoogleTv = isGoogleTv) else it },
+            )
+        }
+    }
+
+    /** Remembers whether a TV takes voice search, so a TV without it never shows the microphone. */
+    suspend fun setHasVoice(deviceId: String, hasVoice: Boolean) {
+        dataStore.edit { preferences ->
+            val devices = preferences[SAVED_TVS]?.let(::decodeTvDevices) ?: return@edit
+            if (devices.none { it.id == deviceId && it.hasVoice != hasVoice }) return@edit
+            preferences[SAVED_TVS] = encodeTvDevices(
+                devices.map { if (it.id == deviceId) it.copy(hasVoice = hasVoice) else it },
             )
         }
     }
@@ -423,6 +437,7 @@ class AppShortcutPreferences internal constructor(private val dataStore: DataSto
                             .put("clientKey", device.clientKey)
                             .put("macAddresses", JSONArray(device.macAddresses))
                             .put("isGoogleTv", device.isGoogleTv)
+                            .put("hasVoice", device.hasVoice)
                             .put("streamingPlayer", device.isStreamingPlayer)
                             .put("deviceId", device.deviceId),
                     )
@@ -448,6 +463,7 @@ class AppShortcutPreferences internal constructor(private val dataStore: DataSto
                         List(macs.length()) { macs.optString(it) }.filter(String::isNotBlank)
                     }.orEmpty(),
                     isGoogleTv = if (item.has("isGoogleTv")) item.optBoolean("isGoogleTv") else null,
+                    hasVoice = if (item.has("hasVoice")) item.optBoolean("hasVoice") else null,
                     isStreamingPlayer = item.optBoolean("streamingPlayer", false),
                     deviceId = item.optString("deviceId").takeIf(String::isNotBlank),
                 )
