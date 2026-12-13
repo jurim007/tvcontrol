@@ -1,6 +1,4 @@
-What's new in 4.4.2:
+What's new in 4.4.3:
 
-• Samsung TVs are found more reliably, including newer models
-• A redesigned screen for connecting to a TV, with tips when your TV doesn't show up
-• Clearer messages when a TV can't be reached
-• Updated a library behind Google Play purchases, for better compatibility and security
+• The status dot now changes within seconds when your TV can't be reached
+• A sleeping TV shows a hollow green dot, and Power turns it back on in seconds

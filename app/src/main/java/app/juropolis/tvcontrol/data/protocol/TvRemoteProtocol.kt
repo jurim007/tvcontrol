@@ -90,6 +90,16 @@ internal object TvRemoteProtocol {
     fun rejectedRemoteCommand(message: ByteArray): ByteArray? =
         remoteField(message, 3)?.let { remoteField(it, 2) }
 
+    /**
+     * Whether the TV's screen is on, from a `remote_start` message (field 40). The TV sends one
+     * when the session starts and again whenever it goes to sleep or wakes. False is encoded as
+     * an empty message. Null when [message] isn't one.
+     */
+    fun remoteStarted(message: ByteArray): Boolean? =
+        remoteField(message, 40)?.let { start ->
+            (ProtoWire.parse(start).firstOrNull { it.number == 1 }?.varint ?: 0L) != 0L
+        }
+
     fun pingResponse(message: ByteArray): ByteArray? {
         val ping = remoteField(message, 8) ?: return null
         val sequence = ProtoWire.parse(ping).firstOrNull { it.number == 1 }?.varint ?: 0L

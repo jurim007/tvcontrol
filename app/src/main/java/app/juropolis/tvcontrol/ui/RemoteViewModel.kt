@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
@@ -38,6 +39,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     private var voiceJob: Job? = null
     private var connectJob: Job? = null
+    private var livenessJob: Job? = null
     @Volatile private var inBackground = false
     private var stopRecording: CompletableDeferred<Unit>? = null
     private val mutableVoiceState = MutableStateFlow(VoiceState.IDLE)
@@ -126,7 +128,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun send(command: RemoteCommand) {
-        val device = connectionState.value.device
+        val state = connectionState.value
+        val device = state.device
+        if (command == RemoteCommand.Power && device?.platform == TvPlatform.ANDROID_TV &&
+            state.phase == TvConnectionPhase.ERROR && !state.needsPairing
+        ) {
+            wakeAndTurnOn(device)
+            return
+        }
         val tvCommand = if (command == RemoteCommand.Source && device?.platform == TvPlatform.ANDROID_TV &&
             device.id in tclInputsTvIds.value
         ) {
@@ -135,6 +144,32 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             command
         }
         remoteController.send(tvCommand)
+    }
+
+    /**
+     * Power on a Google TV that couldn't be reached, usually one in deep sleep (network standby):
+     * the search for it wakes its network for a few seconds, which is enough to connect and send
+     * Power. A TV with network standby off stays unreachable and the usual error shows.
+     */
+    private fun wakeAndTurnOn(device: TvDevice) {
+        cancelRelocation()
+        connectJob = viewModelScope.launch {
+            try {
+                val connected = remoteController.connectOrRelocate(
+                    device,
+                    maySearch = { !inBackground },
+                    ignoreCooldown = true,
+                ) { moved -> shortcutPreferences.relocateTv(device, moved) }
+                rememberIdentity(connected)
+                if (connectionState.value.tvAwake == false) remoteController.send(RemoteCommand.Power)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (connectionState.value.phase != TvConnectionPhase.ERROR) {
+                    reportFailure("Could not connect to the TV", error)
+                }
+            }
+        }
     }
 
     fun setTclInputsEnabled(deviceId: String, enabled: Boolean) {
@@ -245,6 +280,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     /** Restores the connection right away when the app returns from the background. */
     fun onAppForeground() {
         inBackground = false
+        startLivenessChecks()
         viewModelScope.launch {
             val state = connectionState.value
             if (state.phase == TvConnectionPhase.ERROR && !state.needsPairing) {
@@ -339,7 +375,29 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     /** Stops any search for a TV that moved; none starts again until the app returns. */
     fun onAppBackground() {
         inBackground = true
+        livenessJob?.cancel()
+        livenessJob = null
         cancelRelocation()
+    }
+
+    /**
+     * While the app is open, checks now and then that a connected TV still answers, so the status
+     * dot stops showing green soon after a TV drops off the network, for example when it sleeps
+     * with network standby off. Each check is a quick request on the local network.
+     */
+    private fun startLivenessChecks() {
+        livenessJob?.cancel()
+        livenessJob = viewModelScope.launch {
+            while (true) {
+                delay(LIVENESS_INTERVAL_MS)
+                val state = connectionState.value
+                // Samsung's connection already pings the TV every 15 seconds on its own, and its
+                // check here would ask for the whole app list each time.
+                if (state.phase == TvConnectionPhase.CONNECTED && state.device?.platform != TvPlatform.SAMSUNG) {
+                    remoteController.checkConnection()
+                }
+            }
+        }
     }
 
     /** Stops searching for a TV that moved. */
@@ -399,6 +457,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     private companion object {
         const val TAG = "TVControl"
+        const val LIVENESS_INTERVAL_MS = 8_000L
     }
 }
 

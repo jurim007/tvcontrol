@@ -86,6 +86,8 @@ data class TvConnectionState(
     val installedApps: List<TvInstalledApp>? = null,
     /** Set once an Android-based TV shows its home screen, which tells Google TV apart. */
     val detectedGoogleTv: Boolean? = null,
+    /** Whether the TV's screen is on, for TVs that report it; false while it sleeps but stays reachable. */
+    val tvAwake: Boolean? = null,
 )
 
 /** The label for a TV's type badge, or null while an Android-based TV's type is unknown. */

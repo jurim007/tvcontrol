@@ -156,11 +156,13 @@ class TvRemoteRouter(context: Context) : RemoteController {
     suspend fun connectOrRelocate(
         device: TvDevice,
         maySearch: () -> Boolean = { true },
+        ignoreCooldown: Boolean = false,
         saveMove: suspend (TvDevice) -> Boolean,
     ): TvDevice {
         val identity = device.stableId
         val canRelocate = identity != null && synchronized(lastRelocation) {
             val last = lastRelocation[identity]
+            if (ignoreCooldown) return@synchronized true
             last == null || SystemClock.elapsedRealtime() - last >= RELOCATION_COOLDOWN_MS
         }
         if (!canRelocate) {
@@ -177,12 +179,15 @@ class TvRemoteRouter(context: Context) : RemoteController {
                 throw error
             } catch (error: Exception) {
                 if (!error.isUnreachable() || connectionState.value.needsPairing || !maySearch()) throw error
-                val moved = relocate(device, identity!!, saveMove) ?: throw error
-                // The old address's failure no longer applies; connect as usual from here.
+                val search = relocate(device, identity!!, saveMove)
+                // The old address's failure no longer applies; connect as usual from here. A TV
+                // in deep sleep (network standby) misses the first try but wakes its network to
+                // answer the search, so a TV that answered at its saved address gets another try.
+                val target = search.moved ?: device.takeIf { search.answeredAtSavedAddress } ?: throw error
                 releaseMessages(deliver = false)
                 relocating.value = null
-                connect(moved)
-                return moved
+                connect(target)
+                return target
             }
         } finally {
             relocating.value = null
@@ -194,11 +199,13 @@ class TvRemoteRouter(context: Context) : RemoteController {
     val isRelocating: Boolean
         get() = relocating.value != null
 
+    private class SearchResult(val moved: TvDevice?, val answeredAtSavedAddress: Boolean)
+
     private suspend fun relocate(
         device: TvDevice,
         identity: String,
         saveMove: suspend (TvDevice) -> Boolean,
-    ): TvDevice? {
+    ): SearchResult {
         relocating.value = device
         val candidates = try {
             relocator.scan(device.platform)
@@ -210,7 +217,8 @@ class TvRemoteRouter(context: Context) : RemoteController {
             emptyList()
         }
         synchronized(lastRelocation) { lastRelocation[identity] = SystemClock.elapsedRealtime() }
-        return when (val match = findRelocatedTv(device, candidates)) {
+        val answeredAtSavedAddress = candidates.any { it.platform == device.platform && it.host == device.host }
+        val moved = when (val match = findRelocatedTv(device, candidates)) {
             is RelocationMatch.Found -> {
                 Log.i(TAG, "${device.name} moved from ${device.host} to ${match.device.host}")
                 match.device.takeIf { saveMove(it) }
@@ -221,6 +229,7 @@ class TvRemoteRouter(context: Context) : RemoteController {
             }
             RelocationMatch.NotFound -> null
         }
+        return SearchResult(moved, answeredAtSavedAddress)
     }
 
     private fun holdMessages() = synchronized(messageLock) { heldMessages = mutableListOf() }

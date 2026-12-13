@@ -541,6 +541,18 @@ private fun DeviceHeader(
             Color(0xFFFF7373)
         else -> Color(0xFF777887)
     }
+    // Asleep but still reachable (network standby on): commands still work, the screen is off.
+    val asleep = isSelectedConnected && connectionState.tvAwake == false
+    val dotColor by animateColorAsState(connectionColor, tween(300), label = "connection dot")
+    val dotFill by animateFloatAsState(if (asleep) 0f else 1f, tween(300), label = "connection dot fill")
+    val statusDescription = when {
+        selectedTv == null -> null
+        asleep -> "Connected, TV asleep"
+        isSelectedConnected -> "Connected"
+        connectionColor == Color(0xFFFFC857) -> "Connecting"
+        connectionColor == Color(0xFFFF7373) -> "Can’t reach the TV"
+        else -> "Not connected"
+    }
 
     Row(
         modifier = modifier
@@ -583,7 +595,15 @@ private fun DeviceHeader(
                     Box(
                         Modifier
                             .size(9.dp)
-                            .background(connectionColor, CircleShape),
+                            .border(1.5.dp, dotColor, CircleShape)
+                            .background(dotColor.copy(alpha = dotColor.alpha * dotFill), CircleShape)
+                            .then(
+                                if (statusDescription != null) {
+                                    Modifier.semantics { contentDescription = statusDescription }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     )
                     Spacer(Modifier.width(12.dp))
                     Icon(

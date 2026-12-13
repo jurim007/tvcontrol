@@ -1,5 +1,6 @@
 package app.juropolis.tvcontrol.data
 
+import app.juropolis.tvcontrol.data.net.MdnsNudge
 import app.juropolis.tvcontrol.data.net.connectionFailureMessage
 import android.content.Context
 import android.net.nsd.NsdManager
@@ -114,6 +115,10 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
     /** When the TV last sent anything; it pings regularly while the connection is healthy. */
     @Volatile
     private var lastReceivedAt = 0L
+
+    /** When a sleeping TV's network was last woken with a search, so a burst of keys sends one. */
+    @Volatile
+    private var lastNudgeAt = 0L
 
     init {
         scope.launch {
@@ -376,7 +381,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
 
             readRemoteUntil(socket, 2, trackIme)
             writeMessage(socket, TvRemoteProtocol.remoteSetActive(negotiatedFeatures))
-            readRemoteUntil(socket, 40, trackIme)
+            val start = readRemoteUntil(socket, 40, trackIme)
 
             // The handshake timeout would also expire during normal gaps in TV traffic.
             socket.soTimeout = 0
@@ -396,9 +401,13 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
                     device = device,
                     supportedFeatures = negotiatedFeatures,
                     detectedGoogleTv = initialGoogleTv,
+                    tvAwake = TvRemoteProtocol.remoteStarted(start),
                 )
                 lastReceivedAt = SystemClock.elapsedRealtime()
-                readerJob = scope.launch { readRemoteMessages(socket, device) }
+                readerJob = scope.launch {
+                    launch { watchConnection(socket, device) }
+                    readRemoteMessages(socket, device)
+                }
             }
         } finally {
             if (!connected) {
@@ -650,6 +659,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         }
 
         try {
+            if (mutableConnectionState.value.tvAwake == false) nudgeSleepingTv()
             sendCommand(action.socket, action.command, action.direction)
         } catch (error: IOException) {
             handleConnectionLoss(action.socket, device, error)
@@ -737,6 +747,14 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
                         }
                     }
                 }
+                TvRemoteProtocol.remoteStarted(message)?.let { awake ->
+                    synchronized(connectionLock) {
+                        if (socket === remoteSocket) {
+                            Log.i(TAG, if (awake) "${device.name} woke up" else "${device.name} went to sleep")
+                            mutableConnectionState.update { it.copy(tvAwake = awake) }
+                        }
+                    }
+                }
                 val response = TvRemoteProtocol.pingResponse(message)
                 if (response != null) {
                     writeMessage(socket, response)
@@ -769,12 +787,53 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
     private fun detectGoogleTv(message: ByteArray): Boolean? =
         TvRemoteProtocol.foregroundApp(message)?.let(TvRemoteProtocol::isGoogleTvLauncher)
 
+    /**
+     * Notices a TV that went silent while the app is open, such as one that went to sleep with
+     * network standby off. The TV pings every 5 seconds, so a longer silence means it's gone; the
+     * connection then drops and reconnecting starts, which shows on the status dot.
+     */
+    private suspend fun watchConnection(socket: SSLSocket, device: TvDevice) {
+        while (true) {
+            delay(LIVENESS_CHECK_MS)
+            if (socket !== remoteSocket) return
+            if (isSilenceExpected()) continue
+            if (SystemClock.elapsedRealtime() - lastReceivedAt >= STALE_CONNECTION_MS) {
+                handleConnectionLoss(socket, device, IOException("The TV stopped responding."), immediate = true)
+                return
+            }
+        }
+    }
+
+    /**
+     * A TV that said it's going to sleep goes quiet for minutes at a time, and nothing can check
+     * on it without waking it up (it answers nothing in deep sleep, and a Wake-on-LAN packet turns
+     * its screen on). So the connection is kept as it is: a key such as Power still goes out on
+     * it, and if the TV left the network the press is what finds that out.
+     */
+    /**
+     * In deep sleep the TV ignores this connection until something wakes its network; a network
+     * search does that within seconds (without turning the screen on), and the key then arrives.
+     */
+    private fun nudgeSleepingTv() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastNudgeAt < NUDGE_INTERVAL_MS) return
+        lastNudgeAt = now
+        try {
+            MdnsNudge.send()
+        } catch (error: IOException) {
+            Log.w(TAG, "Could not nudge the sleeping TV", error)
+        }
+    }
+
+    private fun isSilenceExpected(): Boolean = mutableConnectionState.value.tvAwake == false
+
     override fun checkConnection() {
         val stale = synchronized(connectionLock) {
             val device = mutableConnectionState.value.device ?: return
             val socket = remoteSocket
             when {
                 socket != null -> {
+                    if (isSilenceExpected()) return
                     if (SystemClock.elapsedRealtime() - lastReceivedAt < STALE_CONNECTION_MS) return
                     socket to device
                 }
@@ -810,18 +869,28 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
                 setPairingRequired(device)
             } else {
                 val generation = connectionGeneration
+                // A TV that went to sleep and then went quiet is most likely off; say so on the
+                // status dot rather than with a pop-up if it can't be reached.
+                val wasAsleep = mutableConnectionState.value.tvAwake == false
                 mutableConnectionState.value = TvConnectionState(
                     phase = TvConnectionPhase.CONNECTING,
                     device = device,
                     message = "Reconnecting to ${device.name}…",
                 )
-                reconnectJob = scope.launch { reconnect(device, generation, immediate) }
+                reconnectJob = scope.launch { reconnect(device, generation, immediate, quiet = wasAsleep) }
             }
         }
-        socket.closeQuietly()
+        // Closing a TLS socket sends a last packet, which Android forbids on the main thread, and
+        // this can be reached from there (the periodic connection check).
+        scope.launch { socket.closeQuietly() }
     }
 
-    private suspend fun reconnect(device: TvDevice, generation: Long, immediate: Boolean = false) {
+    private suspend fun reconnect(
+        device: TvDevice,
+        generation: Long,
+        immediate: Boolean = false,
+        quiet: Boolean = false,
+    ) {
         for (attempt in 1..MAX_RECONNECT_ATTEMPTS) {
             if (!immediate || attempt > 1) delay(RECONNECT_DELAY_MS * attempt)
             try {
@@ -845,7 +914,15 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         synchronized(connectionLock) {
             if (generation == connectionGeneration) {
                 reconnectJob = null
-                setError("Could not reconnect to ${device.name}.", device)
+                if (quiet) {
+                    mutableConnectionState.value = TvConnectionState(
+                        phase = TvConnectionPhase.ERROR,
+                        device = device,
+                        message = "${device.name} is off or can’t be reached.",
+                    )
+                } else {
+                    setError("Could not reconnect to ${device.name}.", device)
+                }
             }
         }
     }
@@ -1066,7 +1143,10 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         const val MAX_HANDSHAKE_MESSAGES = 12
         const val RECONNECT_DELAY_MS = 2_000L
         const val MAX_RECONNECT_ATTEMPTS = 5
-        const val STALE_CONNECTION_MS = 15_000L
+        /** Three missed pings, plus a second of slack, as Home Assistant uses. */
+        const val STALE_CONNECTION_MS = 16_000L
+        const val LIVENESS_CHECK_MS = 2_000L
+        const val NUDGE_INTERVAL_MS = 3_000L
         const val VOICE_RESPONSE_TIMEOUT_MS = 2_500L
         const val VOICE_ENDPOINT_TIMEOUT_MS = 3_000L
         const val VOICE_RESULT_GRACE_MS = 2_000L
