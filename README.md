@@ -74,6 +74,15 @@ Buttons a TV can't use are hidden automatically, so you only see what works.
    - **Roku** connects right away.
 5. The dot next to the TV's name turns **green** when you're connected. You're ready.
 
+The dot shows how the TV is doing at any time:
+
+| Dot | Meaning |
+| --- | --- |
+| Green | Connected and ready. |
+| Hollow green ring | A Google TV is asleep but still connected. **Power** turns it on in a few seconds. |
+| Amber | Connecting, or reconnecting after the TV stopped answering. |
+| Red | The TV can't be reached. It may be off, on another network, or set not to listen while asleep. |
+
 TVControl remembers your TVs. Next time, it connects on its own. If your TV gets a new address, for example after a router restart, TVControl finds it again and keeps its pairing, layout and shortcuts.
 
 ## Using the remote
@@ -185,6 +194,8 @@ Some TCL TVs ignore the standard Source button over the network. Install and set
 | The mic is grey or missing | Voice search works with Android TV and Google TV, and the mic stays grey until you're connected. Check **Show microphone** in **Remote layout**, and allow microphone access when asked. If your TV doesn't take voice search from phones, the mic is hidden for that TV. |
 | The screen dims while I'm watching | That's **Keep screen on** saving battery. Touch the screen to wake it, or turn the setting off in **Button behavior**. |
 | My Roku ignores the remote | On the Roku, open **Settings → System → Advanced system settings → Control by mobile apps** and allow network access. |
+| My Google TV won't turn on from the app | Turn on **Network standby** (also called **Quick start** or **Wake on network**) in the TV's power or network settings. Without it the TV leaves the network while asleep, and the dot turns red. |
+| My Google TV's lights flicker while it's off | With network standby on, the TV wakes its network for a moment whenever a phone searches for devices on the Wi-Fi, without turning the screen on. Google's Cast feature does this when a phone's screen turns on, and some apps, like certain versions of KDE Connect, search every few seconds. TVControl doesn't: it sends nothing to a sleeping TV, apart from one search when you open the app and the TV doesn't answer, and a short wake-up just before a key you press. |
 | My LG or Samsung TV won't turn on | Allow the TV to be woken over the network. On LG, turn on **Turn on via Wi-Fi** (or **Mobile TV On**). On Samsung, turn on **Power On with Mobile** in the network settings. |
 
 Still stuck? Email **[support@juropolis.me](mailto:support@juropolis.me)** with your TV's brand and model, and what happened.
