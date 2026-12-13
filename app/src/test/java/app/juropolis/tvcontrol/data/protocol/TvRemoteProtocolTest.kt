@@ -15,6 +15,17 @@ import org.junit.Test
 
 class TvRemoteProtocolTest {
     @Test
+    fun readsWhetherTheTvScreenIsOnFromRemoteStart() {
+        val awake = ProtoWriter().bytes(40, ProtoWriter().varint(1, 1).build()).build()
+        // proto3 leaves out a false bool, so a sleeping TV sends an empty remote_start.
+        val asleep = ProtoWriter().bytes(40, ByteArray(0)).build()
+        val ping = ProtoWriter().bytes(8, ProtoWriter().varint(1, 7).build()).build()
+        assertEquals(true, TvRemoteProtocol.remoteStarted(awake))
+        assertEquals(false, TvRemoteProtocol.remoteStarted(asleep))
+        assertNull(TvRemoteProtocol.remoteStarted(ping))
+    }
+
+    @Test
     fun insertsAtTheSelectionWithTheFocusedTvFieldAndTextCounter() {
         val editor = ProtoWriter().int(1, 42).int(2, 1).build()
         val initialStatus = ProtoWriter().int(1, 6).int(3, 2).int(4, 2).build()
