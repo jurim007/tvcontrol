@@ -576,14 +576,14 @@ private fun AboutSection(isSupporter: Boolean, onOpenSupport: () -> Unit) {
             Icon(Icons.Filled.PrivacyTip, null, Modifier.size(23.dp), tint = RemoteAccent)
             Column(Modifier.weight(1f)) {
                 Text("Privacy policy", color = RemoteText, style = MaterialTheme.typography.titleMedium)
-                Text("juropolis.me/tvcontrol/privacy", color = RemoteMuted, style = MaterialTheme.typography.bodySmall)
+                Text("tvcontrol.tech/privacy", color = RemoteMuted, style = MaterialTheme.typography.bodySmall)
             }
             Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = RemoteMuted, modifier = Modifier.size(20.dp))
         }
     }
 }
 
-private const val PrivacyPolicyUrl = "https://juropolis.me/tvcontrol/privacy/"
+private const val PrivacyPolicyUrl = "https://tvcontrol.tech/privacy/"
 
 @Composable
 private fun SettingsToggle(
