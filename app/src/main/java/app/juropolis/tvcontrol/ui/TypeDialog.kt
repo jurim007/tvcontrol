@@ -1,6 +1,7 @@
 package app.juropolis.tvcontrol.ui
 
 import android.content.ClipboardManager
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -45,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -115,6 +117,8 @@ internal fun TypeDialog(
     val haptics = rememberRemoteHaptics()
     var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     var justSent by remember { mutableStateOf(false) }
+    // Characters sent from this box, for TVs that don't say what's in their text box.
+    var sentChars by remember { mutableIntStateOf(0) }
     var fieldFocused by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val context = LocalContext.current
@@ -125,6 +129,7 @@ internal fun TypeDialog(
         if (!hasText) return
         haptics.play(Haptic.TAP)
         onSend(value.text)
+        sentChars += value.text.length
         value = TextFieldValue("")
         justSent = true
     }
@@ -273,6 +278,9 @@ internal fun TypeDialog(
                 )
                 if (canDelete) BackspaceKey(
                     textBox = textBox,
+                    sentChars = sentChars,
+                    // On Google TV, a delete in an empty text box acts as Back.
+                    holdOnlyKnownText = platform == TvPlatform.ANDROID_TV,
                     pace = if (platform == TvPlatform.ROKU) HoldPace.STEADY else HoldPace.DELETE,
                     haptics = haptics,
                     onDelete = onDelete,
@@ -285,6 +293,7 @@ internal fun TypeDialog(
                     onClick = {
                         haptics.play(Haptic.TAP)
                         onEnter(value.text)
+                        sentChars += value.text.length
                     },
                 )
             }
@@ -299,16 +308,6 @@ internal fun TypeDialog(
             }
         }
     }
-}
-
-/**
- * Whether the TV's text box has nothing left to delete, counting deletes already sent that the
- * TV hasn't reported back yet. False when the TV doesn't report its text box.
- */
-private fun nothingLeft(box: TvTextBox?, sentSinceUpdate: Int): Boolean {
-    if (box == null) return false
-    if (!box.canDelete) return true
-    return box.selectionStart == box.selectionEnd && box.selectionStart <= sentSinceUpdate
 }
 
 /** A note about what typing can't do on this kind of TV, if anything. */
@@ -348,10 +347,18 @@ private fun RowScope.TypeKey(
     }
 }
 
-/** Deletes one character on the TV per tap, and keeps deleting, faster and faster, while held. */
+/**
+ * Deletes one character on the TV per tap, and keeps deleting, faster and faster, while held.
+ *
+ * A hold stops once the text box is empty: on Google TV another delete would act as Back. When
+ * the TV reports its text box, that decides; when it doesn't (YouTube, for one), a hold only
+ * deletes the text sent from this box, if [holdOnlyKnownText].
+ */
 @Composable
 private fun RowScope.BackspaceKey(
     textBox: TvTextBox?,
+    sentChars: Int,
+    holdOnlyKnownText: Boolean,
     pace: HoldPace,
     haptics: RemoteHaptics,
     onDelete: () -> Unit,
@@ -359,16 +366,35 @@ private fun RowScope.BackspaceKey(
     val scope = rememberCoroutineScope()
     val currentOnDelete by rememberUpdatedState(onDelete)
     val currentTextBox by rememberUpdatedState(textBox)
-    // Deletes sent since the TV last reported its text box, to stop right when it runs out.
-    var sentSinceUpdate by remember { mutableIntStateOf(0) }
-    LaunchedEffect(textBox) { sentSinceUpdate = 0 }
+    val currentSentChars by rememberUpdatedState(sentChars)
+    // Deletes the TV hasn't reported back yet. It reports each change to its text box, so each
+    // report accounts for one of them; reports it merges only make a hold stop early, never late.
+    var unreported by remember { mutableIntStateOf(0) }
+    var lastDeleteAt by remember { mutableLongStateOf(0L) }
+    // Deletes sent while the TV wasn't reporting its text box.
+    var blindDeletes by remember { mutableIntStateOf(0) }
+    LaunchedEffect(textBox) {
+        unreported = if (SystemClock.elapsedRealtime() - lastDeleteAt > SETTLE_MS) 0 else (unreported - 1).coerceAtLeast(0)
+    }
     var pressed by remember { mutableStateOf(false) }
     val glow by animateFloatAsState(if (pressed) 0.22f else 0f, tween(120), label = "backspace glow")
 
+    /** How many more deletes would still delete something; null if that's unknown. */
+    fun deletesLeft(): Int? {
+        val box = currentTextBox
+        if (box != null) {
+            val selected = if (box.selectionEnd > box.selectionStart) 1 else 0
+            return box.selectionStart + selected - unreported
+        }
+        return if (holdOnlyKnownText) currentSentChars - blindDeletes else null
+    }
     fun deleteOnce() {
-        sentSinceUpdate++
+        if (SystemClock.elapsedRealtime() - lastDeleteAt > SETTLE_MS) unreported = 0
+        lastDeleteAt = SystemClock.elapsedRealtime()
+        if (currentTextBox != null) unreported++ else blindDeletes++
         currentOnDelete()
     }
+    fun canRepeat(): Boolean = (deletesLeft() ?: 1) > 0
     Box(
         modifier = Modifier
             .weight(1f)
@@ -381,7 +407,9 @@ private fun RowScope.BackspaceKey(
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false).consume()
                     pressed = true
-                    val repeating: Job? = if (nothingLeft(currentTextBox, sentSinceUpdate)) {
+                    // A tap always deletes when the TV doesn't report its text box: there may be
+                    // text there that wasn't sent from here.
+                    val repeating: Job? = if (currentTextBox != null && !canRepeat()) {
                         haptics.play(Haptic.LIMIT)
                         null
                     } else {
@@ -391,7 +419,13 @@ private fun RowScope.BackspaceKey(
                             delay(pace.initialDelayMs)
                             val start = System.nanoTime()
                             while (true) {
-                                if (nothingLeft(currentTextBox, sentSinceUpdate)) {
+                                if (!canRepeat() && unreported > 0) {
+                                    // The TV may have merged some reports: let it catch up,
+                                    // then delete whatever it says is still there.
+                                    delay(SETTLE_MS)
+                                    unreported = 0
+                                }
+                                if (!canRepeat()) {
                                     haptics.play(Haptic.LIMIT)
                                     break
                                 }
@@ -422,3 +456,6 @@ private fun RowScope.BackspaceKey(
         Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = null, tint = RemoteText, modifier = Modifier.size(20.dp))
     }
 }
+
+/** How long after the last delete the TV's reports are taken to include all of them. */
+private const val SETTLE_MS = 400L
