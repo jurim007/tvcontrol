@@ -404,7 +404,10 @@ internal fun RemoteScreen(
                                     showMute = showMute,
                                     showSource = showSource,
                                     showType = showType,
-                                    canType = connectionState.phase == TvConnectionPhase.CONNECTED,
+                                    // A Google TV that's reconnecting takes the text once it's back.
+                                    canType = connectionState.phase == TvConnectionPhase.CONNECTED ||
+                                        (connectionState.phase == TvConnectionPhase.CONNECTING &&
+                                            connectionState.device?.platform == TvPlatform.ANDROID_TV),
                                     typingTv = connectionState.device,
                                     tvTextBox = tvTextBox,
                                     onTypeUnavailable = viewModel::typingNeedsConnection,

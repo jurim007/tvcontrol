@@ -1,7 +1,9 @@
 package app.juropolis.tvcontrol.data
 
+import app.juropolis.tvcontrol.data.net.KnockResult
 import app.juropolis.tvcontrol.data.net.MdnsNudge
 import app.juropolis.tvcontrol.data.net.connectionFailureMessage
+import app.juropolis.tvcontrol.data.net.knock
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -63,6 +65,13 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val outgoing = Channel<OutgoingAction>(Channel.BUFFERED)
 
+    /**
+     * Presses made while the connection is being restored, for example right after coming back to
+     * the app (Android pauses it in the background and the TV drops the link). They're sent once
+     * it's back, so nothing is lost and no "connect first" message shows.
+     */
+    private val waitingCommands = ArrayDeque<WaitingCommand>()
+
     private val mutableConnectionState = MutableStateFlow(TvConnectionState())
     override val connectionState: StateFlow<TvConnectionState> =
         mutableConnectionState.asStateFlow()
@@ -119,11 +128,28 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
     /** When a sleeping TV's network was last woken with a search, so a burst of keys sends one. */
     @Volatile
     private var lastNudgeAt = 0L
+    /** When the TV last said it went to sleep, and when it was last checked on since. */
+    @Volatile private var asleepSince = 0L
+    @Volatile private var lastSleepKnockAt = 0L
+    /** Set once a sleeping TV answered a knock but was still asleep, so it isn't asked again. */
+    @Volatile private var answersWhileAsleep = false
+    private var sleepKnock: Job? = null
 
     init {
         scope.launch {
             for (action in outgoing) {
                 processOutgoingAction(action)
+            }
+        }
+        // Unlocking the saved pairing key takes most of a second, so it's done right away, while
+        // the app is still starting, rather than when it first connects.
+        scope.launch {
+            listOf(uniqueIdentity, legacyIdentity).forEach { identity ->
+                try {
+                    identity.keyManagers()
+                } catch (_: Exception) {
+                    // Not paired with this identity; connecting reports it if it matters.
+                }
             }
         }
     }
@@ -403,11 +429,17 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
                     detectedGoogleTv = initialGoogleTv,
                     tvAwake = TvRemoteProtocol.remoteStarted(start),
                 )
+                if (TvRemoteProtocol.remoteStarted(start) == false) {
+                    // Connected again to a TV that's asleep: it answered, so a knock would too.
+                    answersWhileAsleep = SystemClock.elapsedRealtime() - asleepSince < SLEEP_KNOCK_INTERVAL_MS * 2
+                    asleepSince = SystemClock.elapsedRealtime()
+                }
                 lastReceivedAt = SystemClock.elapsedRealtime()
                 readerJob = scope.launch {
                     launch { watchConnection(socket, device) }
                     readRemoteMessages(socket, device)
                 }
+                sendWaitingCommands(socket)
             }
         } finally {
             if (!connected) {
@@ -436,6 +468,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
 
     private fun resetConnectionLocked(): List<SSLSocket> {
         connectionGeneration += 1
+        clearWaitingCommands()
         clearVoiceLocked()
         clearHoldLocked()
         reconnectJob?.cancel()
@@ -568,7 +601,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
 
     override fun send(command: RemoteCommand) {
         val socket = remoteSocket ?: run {
-            emitMessage("Connect to a paired TV before sending commands.")
+            if (!waitForConnection(command)) emitMessage("Connect to a paired TV before sending commands.")
             return
         }
         if (outgoing.trySend(OutgoingAction(socket, command)).isFailure) {
@@ -662,7 +695,11 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
             if (mutableConnectionState.value.tvAwake == false) nudgeSleepingTv()
             sendCommand(action.socket, action.command, action.direction)
         } catch (error: IOException) {
-            handleConnectionLoss(action.socket, device, error)
+            // The link died without the app noticing (it was paused in the background): keep the
+            // press for the new connection, and reconnect right away since someone is pressing.
+            val retry = action.repeatHoldId == null && action.direction == TvRemoteProtocol.DIRECTION_SHORT
+            handleConnectionLoss(action.socket, device, error, immediate = true)
+            if (retry) waitForConnection(action.command)
         } catch (error: IllegalArgumentException) {
             emitMessage("The TV command could not be encoded: ${error.message ?: "invalid command"}")
         }
@@ -751,6 +788,10 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
                     synchronized(connectionLock) {
                         if (socket === remoteSocket) {
                             Log.i(TAG, if (awake) "${device.name} woke up" else "${device.name} went to sleep")
+                            if (!awake) {
+                                asleepSince = SystemClock.elapsedRealtime()
+                                answersWhileAsleep = false
+                            }
                             mutableConnectionState.update { it.copy(tvAwake = awake) }
                         }
                     }
@@ -833,7 +874,10 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
             val socket = remoteSocket
             when {
                 socket != null -> {
-                    if (isSilenceExpected()) return
+                    if (isSilenceExpected()) {
+                        knockOnSleepingTv(socket, device)
+                        return
+                    }
                     if (SystemClock.elapsedRealtime() - lastReceivedAt < STALE_CONNECTION_MS) return
                     socket to device
                 }
@@ -847,6 +891,50 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         }
         // Nothing has arrived for longer than the TV's ping interval, so the link died quietly.
         handleConnectionLoss(stale.first, stale.second, IOException("The TV stopped responding."), immediate = true)
+    }
+
+    /**
+     * A sleeping TV says nothing, whether it's still listening for Power (network standby on) or
+     * has left the network (standby off), so it's checked now and then with a knock, which doesn't
+     * wake it. Gone: it's off, so the dot turns red. Answering: it was turned on with its own
+     * remote while this connection died, so connect again.
+     */
+    private fun knockOnSleepingTv(socket: SSLSocket, device: TvDevice) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - asleepSince < SLEEP_KNOCK_DELAY_MS || now - lastSleepKnockAt < SLEEP_KNOCK_INTERVAL_MS) return
+        if (sleepKnock?.isActive == true) return
+        lastSleepKnockAt = now
+        sleepKnock = scope.launch {
+            when (knock(device.host, device.port)) {
+                KnockResult.GONE -> tvLeftNetwork(socket, device)
+                KnockResult.ANSWERED -> if (!answersWhileAsleep) {
+                    handleConnectionLoss(socket, device, IOException("${device.name} answers again."), immediate = true)
+                }
+                KnockResult.SILENT -> Unit
+            }
+        }
+    }
+
+    /** The sleeping TV is no longer on the network: it's switched off. */
+    private fun tvLeftNetwork(socket: SSLSocket, device: TvDevice) {
+        synchronized(connectionLock) {
+            if (socket !== remoteSocket || mutableConnectionState.value.tvAwake != false) return
+            remoteSocket = null
+            activeFeatures = 0
+            imeField = null
+            clearVoiceLocked()
+            clearHoldLocked()
+            clearWaitingCommands()
+            readerJob?.cancel()
+            readerJob = null
+            Log.i(TAG, "${device.name} left the network while asleep")
+            mutableConnectionState.value = TvConnectionState(
+                phase = TvConnectionPhase.ERROR,
+                device = device,
+                message = "${device.name} is off or can’t be reached.",
+            )
+        }
+        scope.launch { socket.closeQuietly() }
     }
 
     private fun handleConnectionLoss(
@@ -914,6 +1002,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         synchronized(connectionLock) {
             if (generation == connectionGeneration) {
                 reconnectJob = null
+                clearWaitingCommands()
                 if (quiet) {
                     mutableConnectionState.value = TvConnectionState(
                         phase = TvConnectionPhase.ERROR,
@@ -1020,6 +1109,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
     }
 
     private fun setPairingRequired(device: TvDevice) {
+        clearWaitingCommands()
         setError("Pair with ${device.name} again to reconnect.", device, needsPairing = true)
     }
 
@@ -1033,6 +1123,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
     }
 
     private fun setError(message: String, device: TvDevice? = null, needsPairing: Boolean = false) {
+        clearWaitingCommands()
         mutableConnectionState.value = TvConnectionState(
             phase = TvConnectionPhase.ERROR,
             device = device ?: mutableConnectionState.value.device,
@@ -1091,6 +1182,31 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
             .sortedBy(TvDevice::name)
     }
 
+    /** Holds [command] for the connection being restored; false if nothing is reconnecting. */
+    private fun waitForConnection(command: RemoteCommand): Boolean {
+        val state = mutableConnectionState.value
+        if (state.phase != TvConnectionPhase.CONNECTING || state.device == null) return false
+        synchronized(waitingCommands) {
+            if (waitingCommands.size >= MAX_WAITING_COMMANDS) waitingCommands.removeFirst()
+            waitingCommands.addLast(WaitingCommand(command, SystemClock.elapsedRealtime()))
+        }
+        return true
+    }
+
+    private fun sendWaitingCommands(socket: SSLSocket) {
+        val now = SystemClock.elapsedRealtime()
+        val waiting = synchronized(waitingCommands) { waitingCommands.toList().also { waitingCommands.clear() } }
+        // Presses older than a few seconds are dropped: the user has moved on by then.
+        waiting.filter { now - it.at <= WAITING_COMMAND_MAX_AGE_MS }
+            .forEach { outgoing.trySend(OutgoingAction(socket, it.command)) }
+    }
+
+    private fun clearWaitingCommands() {
+        synchronized(waitingCommands) { waitingCommands.clear() }
+    }
+
+    private class WaitingCommand(val command: RemoteCommand, val at: Long)
+
     private data class OutgoingAction(
         val socket: SSLSocket,
         val command: RemoteCommand,
@@ -1142,9 +1258,14 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         const val PAIRING_PIN_TIMEOUT_MS = 120_000
         const val MAX_HANDSHAKE_MESSAGES = 12
         const val RECONNECT_DELAY_MS = 2_000L
+        const val MAX_WAITING_COMMANDS = 20
+        const val WAITING_COMMAND_MAX_AGE_MS = 8_000L
         const val MAX_RECONNECT_ATTEMPTS = 5
         /** Three missed pings, plus a second of slack, as Home Assistant uses. */
         const val STALE_CONNECTION_MS = 16_000L
+        /** A TV stays on the network for a few seconds after it says it's going to sleep. */
+        const val SLEEP_KNOCK_DELAY_MS = 20_000L
+        const val SLEEP_KNOCK_INTERVAL_MS = 30_000L
         const val LIVENESS_CHECK_MS = 2_000L
         const val NUDGE_INTERVAL_MS = 3_000L
         const val VOICE_RESPONSE_TIMEOUT_MS = 2_500L

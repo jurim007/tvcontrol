@@ -7,6 +7,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.juropolis.tvcontrol.data.AppShortcutPreferences
 import app.juropolis.tvcontrol.data.TvRemoteRouter
+import app.juropolis.tvcontrol.data.net.KnockResult
+import app.juropolis.tvcontrol.data.net.knock
 import app.juropolis.tvcontrol.domain.PressAndHoldController
 import app.juropolis.tvcontrol.domain.RemoteCommand
 import app.juropolis.tvcontrol.domain.RemoteOption
@@ -383,7 +385,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     /**
      * While the app is open, checks now and then that a connected TV still answers, so the status
      * dot stops showing green soon after a TV drops off the network, for example when it sleeps
-     * with network standby off. Each check is a quick request on the local network.
+     * with network standby off. Each check is a quick request on the local network. A TV that
+     * couldn't be reached is knocked on instead, so it connects once it's turned back on.
      */
     private fun startLivenessChecks() {
         livenessJob?.cancel()
@@ -395,6 +398,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 // check here would ask for the whole app list each time.
                 if (state.phase == TvConnectionPhase.CONNECTED && state.device?.platform != TvPlatform.SAMSUNG) {
                     remoteController.checkConnection()
+                }
+                // A TV that couldn't be reached gets a knock, which doesn't wake a sleeping TV,
+                // so the dot turns green soon after it's turned on with its own remote.
+                if (state.phase == TvConnectionPhase.ERROR && !state.needsPairing && !remoteController.isRelocating) {
+                    val device = state.device ?: continue
+                    if (knock(device.host, device.port) == KnockResult.ANSWERED && connectionState.value.phase == TvConnectionPhase.ERROR) {
+                        connect(device)
+                    }
                 }
             }
         }
