@@ -3,7 +3,6 @@
 </p>
 
 <p align="center">
-  <!-- The link goes live once TVControl is published on Google Play. -->
   <a href="https://play.google.com/store/apps/details?id=app.juropolis.tvcontrol">
     <img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="80">
   </a>
@@ -11,7 +10,12 @@
 
 <p align="center">
   <b>Turn your Android phone into a remote for your Android TV, Google TV, LG, Samsung or Roku TV.</b><br>
-  Free for everyone. No ads, no accounts, no tracking.
+  Free for everyone. No ads, no accounts, no tracking.<br>
+  <a href="https://tvcontrol.tech/">tvcontrol.tech</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/demo.gif" alt="Tapping and holding the arrows on the phone moves the selection across the TV's home screen" width="100%">
 </p>
 
 ---
@@ -51,6 +55,8 @@
 
 Buttons a TV can't use are hidden automatically, so you only see what works.
 
+Step-by-step setup for each TV is on the website: [Android TV](https://tvcontrol.tech/android-tv/) · [Google TV](https://tvcontrol.tech/google-tv/) · [LG](https://tvcontrol.tech/lg/) · [Samsung](https://tvcontrol.tech/samsung/) · [Roku](https://tvcontrol.tech/roku/)
+
 ---
 
 # Guide
@@ -79,11 +85,11 @@ The dot shows how the TV is doing at any time:
 | Dot | Meaning |
 | --- | --- |
 | Green | Connected and ready. |
-| Hollow green ring | A Google TV is asleep but still connected. **Power** turns it on in a few seconds. |
-| Amber | Connecting, or reconnecting after the TV stopped answering. |
-| Red | The TV can't be reached. It may be off, on another network, or set not to listen while asleep. |
+| Hollow green ring | A Google TV is asleep but still connected. **Power** turns it on in a few seconds. If the TV leaves the network while asleep, as it does with network standby off, the dot turns red within about a minute. |
+| Amber | Connecting, or reconnecting after the TV stopped answering. On Android TV and Google TV, buttons you press meanwhile are sent as soon as it's back. |
+| Red | The TV can't be reached. It may be off, on another network, or set not to listen while asleep. While the app is open, it keeps checking and connects by itself once the TV is back on. |
 
-TVControl remembers your TVs. Next time, it connects on its own. If your TV gets a new address, for example after a router restart, TVControl finds it again and keeps its pairing, layout and shortcuts.
+TVControl remembers your TVs. Next time, it connects on its own while its logo plays for a moment, so the remote opens ready to use. If your TV gets a new address, for example after a router restart, TVControl finds it again and keeps its pairing, layout and shortcuts.
 
 ## Using the remote
 
@@ -96,7 +102,7 @@ TVControl remembers your TVs. Next time, it connects on its own. If your TV gets
 | **Power** | The red button turns the TV off, and on again where the TV allows it. |
 | **Voice search** | Tap the mic and speak. Tap **Stop** when you're done, or it stops by itself after 20 seconds. The first time, allow TVControl to use the microphone. Android TV and Google TV only. |
 | **Source** | Opens the TV's list of inputs. On Roku TVs, each press switches to the next input. |
-| **Type** | Opens your phone's keyboard to type on the TV, once you're connected. See [Typing on your TV](#typing-on-your-tv). |
+| **Type** | Opens your phone's keyboard to type on the TV, once you're connected. On Android TV and Google TV it also opens while reconnecting, and sends your text once it's back. See [Typing on your TV](#typing-on-your-tv). |
 | **App shortcuts** | Tap a logo to open that app on the TV. |
 
 ## Make it yours
@@ -157,7 +163,7 @@ The keys under the text box help too:
 
 - **Paste** puts what you copied on your phone into the text box, such as a link.
 - **Clear** empties the text box on your phone.
-- **Delete** (the backspace key) deletes a character on the TV. Hold it to keep deleting, faster and faster. On Android TV and Google TV it stops by itself once the TV's text box is empty, with two light taps to let you know. Samsung TVs can't delete text from the phone, so the key isn't there for them.
+- **Delete** (the backspace key) deletes a character on the TV. Hold it to keep deleting, faster and faster. On Android TV and Google TV it stops by itself once the TV's text box is empty, with two light taps to let you know, so it never acts as Back. Some apps, like YouTube, don't share what's in their text box: there, holding it deletes only what you sent from TVControl, and each tap still deletes one more character. Samsung TVs can't delete text from the phone, so the key isn't there for them.
 
 <p align="center">
   <img src="docs/images/type-dialog.png" alt="The Type on TV box with a search typed in, and Paste, Clear, Delete and Enter keys" width="300">
@@ -220,7 +226,7 @@ If you like the app, a **one-time support purchase** through Google Play removes
 - Your saved TVs, layouts and shortcuts stay on your phone.
 - Purchases are handled by Google Play.
 
-Read the full [privacy policy](tvcontrol.tech/privacy/).
+Read the full [privacy policy](https://tvcontrol.tech/privacy/).
 
 ## Contact
 
