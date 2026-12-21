@@ -6,5 +6,13 @@
         <item name="android:windowBackground">#07070D</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+
+    <!-- The system's launch screen: just the app's background, so the animated logo drawn by
+         the app takes over without a jump. -->
+    <style name="Theme.TVControl.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#07070D</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
+        <item name="postSplashScreenTheme">@style/Theme.TVControl</item>
+    </style>
 </resources>
 

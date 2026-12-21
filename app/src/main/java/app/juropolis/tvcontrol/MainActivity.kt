@@ -10,19 +10,26 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.juropolis.tvcontrol.domain.RemoteCommand
+import app.juropolis.tvcontrol.domain.TvConnectionPhase
 import app.juropolis.tvcontrol.ui.RemoteViewModel
 import app.juropolis.tvcontrol.ui.RemoteActivity
 import app.juropolis.tvcontrol.ui.RemoteScreen
+import app.juropolis.tvcontrol.ui.StartupSplash
 import app.juropolis.tvcontrol.ui.SupportViewModel
 import app.juropolis.tvcontrol.ui.theme.TVControlTheme
 
@@ -32,7 +39,12 @@ class MainActivity : ComponentActivity() {
     private val tvVolumeKeys = mutableSetOf<Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The system's launch screen is only the background; StartupSplash draws the logo.
+        installSplashScreen()
         super.onCreate(savedInstanceState)
+        val freshStart = savedInstanceState == null
+        // Start connecting to the TV now, while the first screen is still being set up.
+        remoteViewModel
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -57,13 +69,24 @@ class MainActivity : ComponentActivity() {
         setContent {
             TVControlTheme {
                 val layout by remoteViewModel.remoteLayout.collectAsStateWithLifecycle()
+                val connection by remoteViewModel.connectionState.collectAsStateWithLifecycle()
+                var showSplash by rememberSaveable { mutableStateOf(freshStart) }
                 layout?.let { savedLayout ->
-                    RemoteScreen(
-                        layout = savedLayout,
-                        viewModel = remoteViewModel,
-                        support = supportViewModel,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    Box(Modifier.fillMaxSize()) {
+                        // The remote is there underneath, connecting, while the logo plays.
+                        RemoteScreen(
+                            layout = savedLayout,
+                            viewModel = remoteViewModel,
+                            support = supportViewModel,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (showSplash) {
+                            StartupSplash(
+                                ready = connection.phase == TvConnectionPhase.CONNECTED,
+                                onFinished = { showSplash = false },
+                            )
+                        }
+                    }
                     SideEffect { remoteReady = true }
                 }
             }

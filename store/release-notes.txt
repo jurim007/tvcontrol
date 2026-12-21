@@ -1,4 +1,7 @@
-What's new in 4.4.3:
+What's new in 4.5.0:
 
-• The status dot now changes within seconds when your TV can't be reached
-• A sleeping TV shows a hollow green dot, and Power turns it back on in seconds
+• A new startup screen that connects to your TV while the logo plays
+• Buttons you press while the app reconnects are no longer lost
+• Opens faster, and finds a TV that changed address in about a second
+• The status dot turns red when a sleeping TV switches off, and green again as soon as it's back on
+• Holding backspace in Type stops when the text is gone, instead of acting as Back

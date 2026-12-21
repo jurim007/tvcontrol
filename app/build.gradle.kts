@@ -40,8 +40,8 @@ android {
         applicationId = "app.juropolis.tvcontrol"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4004004
-        versionName = "4.4.3"
+        versionCode = 4005000
+        versionName = "4.5.0"
     }
 
     signingConfigs {
@@ -93,6 +93,7 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.12.00"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.18.0")
+    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
