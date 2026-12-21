@@ -208,7 +208,7 @@ class TvRemoteRouter(context: Context) : RemoteController {
     ): SearchResult {
         relocating.value = device
         val candidates = try {
-            relocator.scan(device.platform)
+            relocator.scan(device.platform, isTarget = { it.platform == device.platform && it.stableId == identity })
         } catch (error: CancellationException) {
             // Interrupted (e.g. the app went to the background): the next try may search again.
             throw error

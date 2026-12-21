@@ -19,8 +19,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -37,9 +36,17 @@ internal class TvRelocator(context: Context) {
     private val appContext = context.applicationContext
     private val nsdManager = appContext.getSystemService(NsdManager::class.java)
 
-    suspend fun scan(platform: TvPlatform, durationMs: Long = SCAN_MS): List<TvDevice> = withContext(Dispatchers.IO) {
+    /**
+     * Searches for TVs of [platform] for up to [durationMs]. An Android TV search ends as soon as a
+     * TV matching [isTarget] answers, so a TV that only changed address reconnects within a second.
+     */
+    suspend fun scan(
+        platform: TvPlatform,
+        durationMs: Long = SCAN_MS,
+        isTarget: (TvDevice) -> Boolean = { false },
+    ): List<TvDevice> = withContext(Dispatchers.IO) {
         when (platform) {
-            TvPlatform.ANDROID_TV -> scanAndroidTv(durationMs)
+            TvPlatform.ANDROID_TV -> scanAndroidTv(durationMs, isTarget)
             TvPlatform.WEBOS -> ssdp(WEBOS_TARGET, durationMs) { host, headers ->
                 TvDevice(name = host, host = host, port = TvDevice.WEBOS_PORT, platform = TvPlatform.WEBOS,
                     deviceId = normalizeDeviceId(headers["USN"]))
@@ -80,13 +87,16 @@ internal class TvRelocator(context: Context) {
         discovery.devices.value
     }
 
-    /** mDNS finds Android TVs; a short TLS handshake reads each one's certificate fingerprint. */
-    private suspend fun scanAndroidTv(durationMs: Long): List<TvDevice> {
+    /**
+     * mDNS finds Android TVs; a short TLS handshake reads each one's certificate fingerprint. Each
+     * TV is checked as soon as it's found, one at a time as older Android versions require.
+     */
+    private suspend fun scanAndroidTv(durationMs: Long, isTarget: (TvDevice) -> Boolean): List<TvDevice> {
         val manager = nsdManager ?: return emptyList()
-        val found = mutableListOf<NsdServiceInfo>()
+        val found = Channel<NsdServiceInfo>(Channel.UNLIMITED)
         val listener = object : NsdManager.DiscoveryListener {
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                synchronized(found) { found += serviceInfo }
+                found.trySend(serviceInfo)
             }
             override fun onDiscoveryStarted(serviceType: String) = Unit
             override fun onDiscoveryStopped(serviceType: String) = Unit
@@ -100,29 +110,40 @@ internal class TvRelocator(context: Context) {
             Log.w(TAG, "Android TV search could not start", error)
             return emptyList()
         }
+        val devices = mutableListOf<TvDevice>()
+        val seenNames = mutableSetOf<String>()
+        val seenAddresses = mutableSetOf<Pair<String, Int>>()
+        suspend fun check(service: NsdServiceInfo): Boolean {
+            if (!seenNames.add(service.serviceName)) return false
+            val address = resolve(manager, service) ?: return false
+            if (!seenAddresses.add(address)) return false
+            val (host, port) = address
+            val fingerprint = probeFingerprint(host, port) ?: return false
+            val device = TvDevice(name = host, host = host, port = port, serverCertificateFingerprint = fingerprint)
+            devices += device
+            return isTarget(device)
+        }
         try {
-            delay(durationMs)
+            val matched = withTimeoutOrNull(durationMs) {
+                for (service in found) if (check(service)) return@withTimeoutOrNull true
+                false
+            } ?: false
+            if (!matched) {
+                // TVs that answered near the end of the search are still checked.
+                while (true) {
+                    val service = found.tryReceive().getOrNull() ?: break
+                    if (check(service)) break
+                }
+            }
         } finally {
             try {
                 manager.stopServiceDiscovery(listener)
             } catch (_: RuntimeException) {
                 // Already stopped.
             }
+            found.close()
         }
-        // Resolve one at a time, as older Android versions require.
-        val addresses = synchronized(found) { found.toList() }
-            .distinctBy { it.serviceName }
-            .mapNotNull { resolve(manager, it) }
-            .distinct()
-        return coroutineScope {
-            addresses.map { (host, port) ->
-                async {
-                    probeFingerprint(host, port)?.let { fingerprint ->
-                        TvDevice(name = host, host = host, port = port, serverCertificateFingerprint = fingerprint)
-                    }
-                }
-            }.awaitAll().filterNotNull()
-        }
+        return devices
     }
 
     @Suppress("DEPRECATION")
