@@ -2,6 +2,7 @@ package app.juropolis.tvcontrol.data
 
 import app.juropolis.tvcontrol.data.net.KnockResult
 import app.juropolis.tvcontrol.data.net.MdnsNudge
+import app.juropolis.tvcontrol.data.net.closeInBackground
 import app.juropolis.tvcontrol.data.net.connectionFailureMessage
 import app.juropolis.tvcontrol.data.net.knock
 import android.content.Context
@@ -65,12 +66,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val outgoing = Channel<OutgoingAction>(Channel.BUFFERED)
 
-    /**
-     * Presses made while the connection is being restored, for example right after coming back to
-     * the app (Android pauses it in the background and the TV drops the link). They're sent once
-     * it's back, so nothing is lost and no "connect first" message shows.
-     */
-    private val waitingCommands = ArrayDeque<WaitingCommand>()
+    private val waitingCommands = WaitingCommands()
 
     private val mutableConnectionState = MutableStateFlow(TvConnectionState())
     override val connectionState: StateFlow<TvConnectionState> =
@@ -258,15 +254,16 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
             val serverKey = certificate.publicKey as? RSAPublicKey
                 ?: throw CertificateException("The TV certificate does not contain an RSA key.")
 
+            // Cancelled while connecting; by now another attempt may be under way.
+            if (pairingAttempt != pairingGeneration) {
+                socket.close()
+                return@withContext null
+            }
             pendingPairingSocket = socket
             pendingPairingDevice = device
             pendingServerKey = serverKey
             pendingCertificateFingerprint = fingerprint(certificate)
 
-            if (pairingAttempt != pairingGeneration) {
-                closePendingPairing()
-                return@withContext null
-            }
             writeMessage(socket, TvRemoteProtocol.pairingRequest(certificateName))
             readPairingUntil(socket, 11)
 
@@ -402,6 +399,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
             val configure = readRemoteUntil(socket, 1, trackIme)
             val advertisedFeatures = TvRemoteProtocol.remoteFeatures(configure)
                 ?: throw IOException("The TV did not advertise remote-control capabilities.")
+            val maker = TvRemoteProtocol.tvMaker(configure)
             val negotiatedFeatures = advertisedFeatures and SUPPORTED_FEATURES
             writeMessage(socket, TvRemoteProtocol.remoteConfigure(negotiatedFeatures))
 
@@ -421,13 +419,14 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
                 imeField = initialImeField
                 connected = true
                 reconnectJob = null
-                Log.i(TAG, "Connected to ${device.name}")
+                Log.i(TAG, "Connected to ${device.name}, made by ${maker ?: "unknown"}")
                 mutableConnectionState.value = TvConnectionState(
                     phase = TvConnectionPhase.CONNECTED,
                     device = device,
                     supportedFeatures = negotiatedFeatures,
                     detectedGoogleTv = initialGoogleTv,
                     tvAwake = TvRemoteProtocol.remoteStarted(start),
+                    maker = maker,
                 )
                 if (TvRemoteProtocol.remoteStarted(start) == false) {
                     // Connected again to a TV that's asleep: it answered, so a knock would too.
@@ -468,7 +467,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
 
     private fun resetConnectionLocked(): List<SSLSocket> {
         connectionGeneration += 1
-        clearWaitingCommands()
+        waitingCommands.clear()
         clearVoiceLocked()
         clearHoldLocked()
         reconnectJob?.cancel()
@@ -601,7 +600,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
 
     override fun send(command: RemoteCommand) {
         val socket = remoteSocket ?: run {
-            if (!waitForConnection(command)) emitMessage("Connect to a paired TV before sending commands.")
+            if (!waitForConnection(command)) emitMessage(NO_TV_CONNECTED)
             return
         }
         if (outgoing.trySend(OutgoingAction(socket, command)).isFailure) {
@@ -616,7 +615,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         }
         synchronized(connectionLock) {
             val socket = remoteSocket ?: run {
-                emitMessage("Connect to a paired TV before sending commands.")
+                if (!waitForConnection(command)) emitMessage(NO_TV_CONNECTED)
                 return
             }
             if (!supportsCommand(command)) {
@@ -680,7 +679,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
             scope.cancel()
             resetConnectionLocked()
         }
-        sockets.forEach { it.closeQuietly() }
+        closeInBackground(sockets)
         outgoing.close()
     }
 
@@ -924,7 +923,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
             imeField = null
             clearVoiceLocked()
             clearHoldLocked()
-            clearWaitingCommands()
+            waitingCommands.clear()
             readerJob?.cancel()
             readerJob = null
             Log.i(TAG, "${device.name} left the network while asleep")
@@ -934,7 +933,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
                 message = "${device.name} is off or can’t be reached.",
             )
         }
-        scope.launch { socket.closeQuietly() }
+        closeInBackground(listOf(socket))
     }
 
     private fun handleConnectionLoss(
@@ -968,9 +967,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
                 reconnectJob = scope.launch { reconnect(device, generation, immediate, quiet = wasAsleep) }
             }
         }
-        // Closing a TLS socket sends a last packet, which Android forbids on the main thread, and
-        // this can be reached from there (the periodic connection check).
-        scope.launch { socket.closeQuietly() }
+        closeInBackground(listOf(socket))
     }
 
     private suspend fun reconnect(
@@ -1002,7 +999,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         synchronized(connectionLock) {
             if (generation == connectionGeneration) {
                 reconnectJob = null
-                clearWaitingCommands()
+                waitingCommands.clear()
                 if (quiet) {
                     mutableConnectionState.value = TvConnectionState(
                         phase = TvConnectionPhase.ERROR,
@@ -1101,7 +1098,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
     }
 
     private fun closePendingPairing() {
-        pendingPairingSocket?.close()
+        closeInBackground(listOfNotNull(pendingPairingSocket))
         pendingPairingSocket = null
         pendingPairingDevice = null
         pendingServerKey = null
@@ -1109,7 +1106,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
     }
 
     private fun setPairingRequired(device: TvDevice) {
-        clearWaitingCommands()
+        waitingCommands.clear()
         setError("Pair with ${device.name} again to reconnect.", device, needsPairing = true)
     }
 
@@ -1123,7 +1120,7 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
     }
 
     private fun setError(message: String, device: TvDevice? = null, needsPairing: Boolean = false) {
-        clearWaitingCommands()
+        waitingCommands.clear()
         mutableConnectionState.value = TvConnectionState(
             phase = TvConnectionPhase.ERROR,
             device = device ?: mutableConnectionState.value.device,
@@ -1186,26 +1183,13 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
     private fun waitForConnection(command: RemoteCommand): Boolean {
         val state = mutableConnectionState.value
         if (state.phase != TvConnectionPhase.CONNECTING || state.device == null) return false
-        synchronized(waitingCommands) {
-            if (waitingCommands.size >= MAX_WAITING_COMMANDS) waitingCommands.removeFirst()
-            waitingCommands.addLast(WaitingCommand(command, SystemClock.elapsedRealtime()))
-        }
+        waitingCommands.add(command)
         return true
     }
 
     private fun sendWaitingCommands(socket: SSLSocket) {
-        val now = SystemClock.elapsedRealtime()
-        val waiting = synchronized(waitingCommands) { waitingCommands.toList().also { waitingCommands.clear() } }
-        // Presses older than a few seconds are dropped: the user has moved on by then.
-        waiting.filter { now - it.at <= WAITING_COMMAND_MAX_AGE_MS }
-            .forEach { outgoing.trySend(OutgoingAction(socket, it.command)) }
+        waitingCommands.take().forEach { outgoing.trySend(OutgoingAction(socket, it)) }
     }
-
-    private fun clearWaitingCommands() {
-        synchronized(waitingCommands) { waitingCommands.clear() }
-    }
-
-    private class WaitingCommand(val command: RemoteCommand, val at: Long)
 
     private data class OutgoingAction(
         val socket: SSLSocket,
@@ -1258,8 +1242,6 @@ class AndroidTvRemoteController(context: Context) : RemoteController {
         const val PAIRING_PIN_TIMEOUT_MS = 120_000
         const val MAX_HANDSHAKE_MESSAGES = 12
         const val RECONNECT_DELAY_MS = 2_000L
-        const val MAX_WAITING_COMMANDS = 20
-        const val WAITING_COMMAND_MAX_AGE_MS = 8_000L
         const val MAX_RECONNECT_ATTEMPTS = 5
         /** Three missed pings, plus a second of slack, as Home Assistant uses. */
         const val STALE_CONNECTION_MS = 16_000L

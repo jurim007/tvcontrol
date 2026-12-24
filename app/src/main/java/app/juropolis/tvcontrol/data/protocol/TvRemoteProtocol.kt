@@ -60,6 +60,12 @@ internal object TvRemoteProtocol {
             ?.toInt()
     }
 
+    /** Who made the TV, from the message it opens the connection with, or null if it doesn't say. */
+    fun tvMaker(message: ByteArray): String? = remoteField(message, 1)
+        ?.let { configure -> remoteField(configure, 2) }
+        ?.let { deviceInfo -> remoteField(deviceInfo, 2) }
+        ?.decodeToString()?.trim()?.takeIf(String::isNotEmpty)
+
     fun remoteConfigure(features: Int): ByteArray {
         val deviceInfo = ProtoWriter()
             .int(3, 1)
@@ -274,7 +280,7 @@ internal object TvRemoteProtocol {
         digest.update(unsignedBytes(serverKey.publicExponent))
         digest.update(pinBytes.drop(1).toByteArray())
         val secret = digest.digest()
-        require(secret.first() == pinBytes.first()) { "That code is not valid. Check it and try again." }
+        require(secret.first() == pinBytes.first()) { "That code didn’t match\nStart again to get a new code from the TV." }
         return secret
     }
 
