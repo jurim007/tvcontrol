@@ -1,6 +1,5 @@
 package app.juropolis.tvcontrol.ui
 
-import android.content.Context
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,10 +14,8 @@ import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -47,23 +44,15 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.IconButton
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -82,7 +71,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -104,9 +92,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -126,6 +124,7 @@ import app.juropolis.tvcontrol.ui.theme.RemoteAccent
 import app.juropolis.tvcontrol.ui.theme.RemoteBorder
 import app.juropolis.tvcontrol.ui.theme.RemoteMuted
 import app.juropolis.tvcontrol.ui.theme.RemoteSurface
+import app.juropolis.tvcontrol.ui.theme.RemoteSurfaceHighlight
 import app.juropolis.tvcontrol.ui.theme.RemoteText
 import java.io.IOException
 import kotlin.math.roundToInt
@@ -144,6 +143,7 @@ fun RemoteSettingsDialog(
     onRestoreDefaults: () -> Unit,
     onManageTvs: () -> Unit,
     onShortcutsChange: (List<TvAppShortcut>) -> Unit,
+    tvName: String?,
     connectionState: TvConnectionState,
     platform: TvPlatform,
     capabilities: Set<TvCapability>,
@@ -179,11 +179,12 @@ fun RemoteSettingsDialog(
     }
     Dialog(
         onDismissRequest = goBack,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        // The app form is left with Cancel or Back; a tap beside it must not throw away what's typed.
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = !editing),
     ) {
         ResizeDialogForKeyboard()
         KeepDialogFullScreen()
-        SizeDialogWindow()
+        SizeDialogWindow(maxWidth = 480.dp)
         InWindowMenuHost(menu) {
         CompositionLocalProvider(
             LocalInWindowMenu provides menu,
@@ -193,40 +194,73 @@ fun RemoteSettingsDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = dialogMaxHeight())
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            Color(0xF01B1D30),
-                            Color(0xF011121E),
-                            Color(0xF00D0E19),
-                        ),
-                    ),
-                    RoundedCornerShape(28.dp),
-                )
-                .border(1.dp, RemoteBorder, RoundedCornerShape(28.dp))
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+                .glassCard()
+                .padding(18.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            ) {
-                if (page != null) {
-                    IconButton(onClick = goBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = RemoteAccent)
-                    }
-                }
-                Text(
-                    text = when {
-                        editingShortcut != null -> "Edit TV app"
-                        addingShortcut -> "Add TV app"
-                        else -> page?.title ?: "Remote settings"
-                    },
-                    color = RemoteText,
-                    style = MaterialTheme.typography.titleLarge,
-                )
+            val connectionDescription = when (connectionState.phase) {
+                TvConnectionPhase.CONNECTED ->
+                    "Connected to ${connectionState.device?.name ?: "TV"}"
+                TvConnectionPhase.DISCOVERING -> "Searching for TVs"
+                TvConnectionPhase.CONNECTING -> "Connecting to TV"
+                TvConnectionPhase.PAIRING -> "Pairing with TV"
+                TvConnectionPhase.ERROR -> connectionState.message?.substringBefore('\n') ?: "Connection error"
+                TvConnectionPhase.DISCONNECTED -> "No TV connected"
             }
-            Spacer(Modifier.height(8.dp))
-            Column(
+            val summaries = mapOf(
+                SettingsPage.LAYOUT to "Choose which controls appear",
+                SettingsPage.SHORTCUTS to "${shortcuts.size} of $MAX_TV_SHORTCUTS shortcuts",
+                SettingsPage.BEHAVIOR to "Volume keys, vibration and screen",
+                SettingsPage.DEVICES to connectionDescription,
+            )
+            GlassHeader(
+                title = when {
+                    editingShortcut != null -> "Edit TV app"
+                    addingShortcut -> "Add TV app"
+                    else -> page?.title ?: "Remote settings"
+                },
+                subtitle = when {
+                    editingShortcut != null -> editingShortcut.name
+                    addingShortcut -> "Type its name and pick it below"
+                    else -> page?.let(summaries::getValue)
+                        ?: tvName?.let { "Layout and shortcuts for $it" }
+                        ?: "Layout, shortcuts and buttons"
+                },
+                // The form has Cancel and Back; closing everything from there would lose what's typed.
+                onClose = if (editing) null else onDismiss,
+            ) {
+                if (page == null) {
+                    IconBadge(Icons.Outlined.Settings)
+                } else {
+                    IconBadge(Icons.AutoMirrored.Filled.ArrowBack, description = "Back", onClick = goBack)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            if (editing) {
+                AddTvAppForm(
+                    existingShortcuts = shortcuts,
+                    initialShortcut = editingShortcut,
+                    platform = platform,
+                    installedApps = installedApps,
+                    onSave = { shortcut ->
+                        val oldPackageName = editingShortcut?.packageName
+                        onShortcutsChange(
+                            if (oldPackageName == null) {
+                                shortcuts + shortcut
+                            } else {
+                                shortcuts.map { existing ->
+                                    if (existing.packageName == oldPackageName) shortcut else existing
+                                }
+                            },
+                        )
+                        addingShortcut = false
+                        editingPackageName = null
+                    },
+                    onCancel = {
+                        addingShortcut = false
+                        editingPackageName = null
+                    },
+                )
+            } else Column(
                 modifier = Modifier.weight(1f, fill = false)
                     .onGloballyPositioned { coordinates ->
                         val origin = coordinates.positionInRoot()
@@ -236,149 +270,112 @@ fun RemoteSettingsDialog(
                     }
                     .verticalScroll(scrollState),
             ) {
-                if (addingShortcut || editingShortcut != null) {
-                    AddTvAppForm(
-                        existingShortcuts = shortcuts,
-                        initialShortcut = editingShortcut,
-                        platform = platform,
-                        installedApps = installedApps,
-                        onSave = { shortcut ->
-                            val oldPackageName = editingShortcut?.packageName
-                            onShortcutsChange(
-                                if (oldPackageName == null) {
-                                    shortcuts + shortcut
-                                } else {
-                                    shortcuts.map { existing ->
-                                        if (existing.packageName == oldPackageName) shortcut else existing
-                                    }
-                                },
-                            )
-                            addingShortcut = false
-                            editingPackageName = null
-                        },
-                        onCancel = {
-                            addingShortcut = false
-                            editingPackageName = null
-                        },
-                    )
-                } else {
-                    val connectionDescription = when (connectionState.phase) {
-                        TvConnectionPhase.CONNECTED ->
-                            "Connected to ${connectionState.device?.name ?: "TV"}"
-                        TvConnectionPhase.DISCOVERING -> "Searching for TVs"
-                        TvConnectionPhase.CONNECTING -> "Connecting to TV"
-                        TvConnectionPhase.PAIRING -> "Pairing with TV"
-                        TvConnectionPhase.ERROR -> connectionState.message?.substringBefore('\n') ?: "Connection error"
-                        TvConnectionPhase.DISCONNECTED -> "No TV connected"
+                when (page) {
+                    null -> {
+                        SettingsOverview(summaries) { page = it }
+                        Spacer(Modifier.height(12.dp))
+                        AboutSection(isSupporter = isSupporter, onOpenSupport = onOpenSupport)
                     }
-                    when (page) {
-                        null -> {
-                            SettingsOverview(shortcuts.size, connectionDescription) { page = it }
+                    SettingsPage.SHORTCUTS -> {
+                        Text(
+                            text = when (shortcuts.size) {
+                                0 -> "Add the apps you open most, up to eight."
+                                1 -> "Tap a shortcut to edit or remove it."
+                                else -> "Tap a shortcut to edit or remove it. Touch and hold, then drag to reorder."
+                            },
+                            color = RemoteMuted,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        if (shortcuts.isNotEmpty()) {
+                            SettingsCard {
+                                Box(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                    ReorderableShortcuts(
+                                        shortcuts = shortcuts,
+                                        scrollState = scrollState,
+                                        viewport = viewport,
+                                        onReorder = onShortcutsChange,
+                                        onEdit = { editingPackageName = it.packageName },
+                                        onRemove = { removeShortcut = it },
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(12.dp))
-                            AboutSection(isSupporter = isSupporter, onOpenSupport = onOpenSupport)
                         }
-                        SettingsPage.SHORTCUTS -> {
-                            Text(
-                                text = "Add up to eight shortcuts by app name or package ID.",
-                                color = RemoteMuted,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            if (shortcuts.isNotEmpty()) {
-                                Text("Tap a shortcut to edit or remove it.", color = RemoteMuted,
-                                    style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (shortcuts.size > 1) {
-                                Text("Touch and hold, then drag to reorder.", color = RemoteMuted,
-                                    style = MaterialTheme.typography.bodySmall)
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            if (shortcuts.isEmpty()) {
-                                Text(
-                                    text = "No TV apps added yet.",
-                                    color = RemoteMuted,
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                )
-                            } else {
-                                ReorderableShortcuts(
-                                    shortcuts = shortcuts,
-                                    scrollState = scrollState,
-                                    viewport = viewport,
-                                    onReorder = onShortcutsChange,
-                                    onEdit = { editingPackageName = it.packageName },
-                                    onRemove = { removeShortcut = it },
-                                )
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            OutlinedButton(
-                                onClick = { addingShortcut = true },
-                                enabled = shortcuts.size < MAX_TV_SHORTCUTS,
+                        PillButton(
+                            label = if (shortcuts.size < MAX_TV_SHORTCUTS) "Add TV app" else "Eight app limit reached",
+                            icon = Icons.Filled.Add.takeIf { shortcuts.size < MAX_TV_SHORTCUTS },
+                            style = PillStyle.ACCENT,
+                            enabled = shortcuts.size < MAX_TV_SHORTCUTS,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { addingShortcut = true },
+                        )
+                        if (shortcuts != defaultShortcuts) {
+                            Spacer(Modifier.height(8.dp))
+                            PillButton(
+                                label = "Restore default shortcuts",
                                 modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null)
-                                Text(if (shortcuts.size < MAX_TV_SHORTCUTS) "Add TV app" else "Eight app limit reached")
-                            }
-                            if (shortcuts != defaultShortcuts) {
-                                TextButton(onClick = { restoreTarget = RestoreTarget.SHORTCUTS }) {
-                                    Text("Restore default shortcuts")
-                                }
-                            }
+                                onClick = { restoreTarget = RestoreTarget.SHORTCUTS },
+                            )
                         }
-                        SettingsPage.DEVICES -> {
-                            SettingsLink("Manage TVs", connectionDescription, onManageTvs)
-                            if (connectionState.phase == TvConnectionPhase.CONNECTED) {
-                                connectionState.device?.takeIf { it.platform == TvPlatform.ANDROID_TV }?.let { tv ->
-                                    SettingsToggle(
-                                        title = "TCL Inputs via AVA Connect",
-                                        detail = "Open the native Inputs panel on ${tv.name}. Requires AVA Connect on the TV.",
-                                        enabled = tclInputsEnabled,
-                                    ) { onTclInputsChange(tv.id, it) }
-                                }
-                            }
-                        }
-                        SettingsPage.LAYOUT -> {
+                    }
+                    SettingsPage.DEVICES -> SettingsCard {
+                        SettingsRow(Icons.Filled.Tv, "Manage TVs", "Switch, rename or remove a TV", onManageTvs)
+                        connectionState.device?.takeIf { connectionState.offersTclInputs(tclInputsEnabled) }?.let { tv ->
+                            SettingsDivider()
                             SettingsToggle(
-                                title = "Show Navigation Mode Selector",
-                                detail = "Show or hide the D-pad and Touchpad selector on the home screen.",
-                                enabled = RemoteOption.NAVIGATION_SELECTOR in options,
-                            ) { onOptionChange(RemoteOption.NAVIGATION_SELECTOR, it) }
-                            CONTROL_OPTIONS
-                                // Settings for controls the TV can't do are hidden with the controls.
-                                .filter { (option, _) -> OPTION_CAPABILITIES[option]?.let { it in capabilities } ?: true }
-                                .forEach { (option, label) ->
-                                    SettingsToggle(label, enabled = option in options) { onOptionChange(option, it) }
-                                }
+                                title = "TCL Inputs via AVA Connect",
+                                detail = "Open the native Inputs panel on ${tv.name}. Requires AVA Connect on the TV.",
+                                enabled = tclInputsEnabled,
+                            ) { onTclInputsChange(tv.id, it) }
                         }
-                        SettingsPage.BEHAVIOR -> {
-                            if (TvCapability.VOLUME in capabilities) {
-                                SettingsToggle(
-                                    title = "Phone volume buttons",
-                                    detail = "Adjust TV volume with the phone’s volume keys when connected.",
-                                    enabled = RemoteOption.PHONE_VOLUME in options,
-                                ) { onOptionChange(RemoteOption.PHONE_VOLUME, it) }
+                    }
+                    SettingsPage.LAYOUT -> SettingsCard {
+                        SettingsToggle(
+                            title = "Show mode selector",
+                            detail = "Switch between D-pad and Touchpad on the remote.",
+                            enabled = RemoteOption.NAVIGATION_SELECTOR in options,
+                        ) { onOptionChange(RemoteOption.NAVIGATION_SELECTOR, it) }
+                        CONTROL_OPTIONS
+                            // Settings for controls the TV can't do are hidden with the controls.
+                            .filter { (option, _) -> OPTION_CAPABILITIES[option]?.let { it in capabilities } ?: true }
+                            .forEach { (option, label) ->
+                                SettingsDivider()
+                                SettingsToggle(label, enabled = option in options) { onOptionChange(option, it) }
                             }
+                    }
+                    SettingsPage.BEHAVIOR -> SettingsCard {
+                        if (TvCapability.VOLUME in capabilities) {
                             SettingsToggle(
-                                title = "Vibrate on button press",
-                                enabled = RemoteOption.VIBRATION in options,
-                            ) { onOptionChange(RemoteOption.VIBRATION, it) }
-                            SettingsToggle(
-                                title = "Keep screen on",
-                                detail = "The phone doesn’t lock while the app is open. After 30 seconds untouched, the remote dims to suit the room’s light. A touch wakes it.",
-                                enabled = RemoteOption.KEEP_SCREEN_ON in options,
-                            ) { onOptionChange(RemoteOption.KEEP_SCREEN_ON, it) }
+                                title = "Phone volume buttons",
+                                detail = "Adjust TV volume with the phone’s volume keys when connected.",
+                                enabled = RemoteOption.PHONE_VOLUME in options,
+                            ) { onOptionChange(RemoteOption.PHONE_VOLUME, it) }
+                            SettingsDivider()
                         }
+                        SettingsToggle(
+                            title = "Vibrate on button press",
+                            enabled = RemoteOption.VIBRATION in options,
+                        ) { onOptionChange(RemoteOption.VIBRATION, it) }
+                        SettingsDivider()
+                        SettingsToggle(
+                            title = "Keep screen on",
+                            detail = "The phone doesn’t lock while the app is open. After 30 seconds untouched, the remote dims to suit the room’s light. A touch wakes it.",
+                            enabled = RemoteOption.KEEP_SCREEN_ON in options,
+                        ) { onOptionChange(RemoteOption.KEEP_SCREEN_ON, it) }
                     }
                 }
             }
             if (page == null) {
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    TextButton(onClick = { restoreTarget = RestoreTarget.REMOTE }) {
-                        Text("Restore defaults")
-                    }
-                    TextButton(onClick = onDismiss) { Text("Done") }
+                Spacer(Modifier.height(16.dp))
+                PillRow {
+                    PillButton(
+                        label = "Restore defaults",
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onClick = { restoreTarget = RestoreTarget.REMOTE },
+                    )
+                    PillButton(label = "Done", style = PillStyle.ACCENT, modifier = Modifier.weight(1f).fillMaxHeight(), onClick = onDismiss)
                 }
             }
         }
@@ -393,29 +390,19 @@ fun RemoteSettingsDialog(
     }
     restoreTarget?.let { target ->
         val resetRemote = target == RestoreTarget.REMOTE
-        AlertDialog(
-            onDismissRequest = { restoreTarget = null },
-            title = {
-                KeepDialogFullScreen()
-                Text(if (resetRemote) "Restore remote defaults?" else "Restore default shortcuts?")
+        ConfirmDialog(
+            icon = Icons.Outlined.RestartAlt,
+            title = if (resetRemote) "Restore remote defaults?" else "Restore default shortcuts?",
+            message = if (resetRemote) {
+                "This resets the layout and button behavior and replaces the current TV’s shortcuts with its defaults. Your paired TVs stay saved."
+            } else {
+                "This replaces your shortcuts with ${defaultShortcuts.joinToString { it.name }}."
             },
-            text = {
-                Text(
-                    if (resetRemote) {
-                        "This resets the layout and button behavior and replaces the current TV’s shortcuts with its defaults. Your paired TVs stay saved."
-                    } else {
-                        "This replaces your shortcuts with ${defaultShortcuts.joinToString { it.name }}."
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    restoreTarget = null
-                    if (resetRemote) onRestoreDefaults() else onShortcutsChange(defaultShortcuts)
-                }) { Text("Restore") }
-            },
-            dismissButton = {
-                TextButton(onClick = { restoreTarget = null }) { Text("Cancel") }
+            confirmLabel = "Restore",
+            onDismiss = { restoreTarget = null },
+            onConfirm = {
+                restoreTarget = null
+                if (resetRemote) onRestoreDefaults() else onShortcutsChange(defaultShortcuts)
             },
         )
     }
@@ -444,40 +431,54 @@ private val CONTROL_OPTIONS = listOf(
 )
 
 @Composable
-private fun SettingsOverview(shortcutCount: Int, connectionDescription: String, onOpen: (SettingsPage) -> Unit) {
-    val summaries = mapOf(
-        SettingsPage.LAYOUT to "Choose which controls appear",
-        SettingsPage.SHORTCUTS to "$shortcutCount of $MAX_TV_SHORTCUTS shortcuts",
-        SettingsPage.BEHAVIOR to "Volume keys, vibration and screen",
-        SettingsPage.DEVICES to connectionDescription,
-    )
+private fun SettingsOverview(summaries: Map<SettingsPage, String>, onOpen: (SettingsPage) -> Unit) {
     SettingsPage.entries.chunked(3).forEachIndexed { group, pages ->
         if (group > 0) Spacer(Modifier.height(12.dp))
-        Column(
-            Modifier.clip(RoundedCornerShape(18.dp))
-                .background(RemoteSurface)
-                .border(1.dp, RemoteBorder.copy(alpha = 0.55f), RoundedCornerShape(18.dp)),
-        ) {
+        SettingsCard {
             pages.forEachIndexed { index, destination ->
-                if (index > 0) HorizontalDivider(
-                    modifier = Modifier.padding(start = 54.dp, end = 14.dp),
-                    color = RemoteBorder.copy(alpha = 0.38f),
-                )
-                Row(
-                    Modifier.fillMaxWidth().clickable { onOpen(destination) }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(destination.icon, null, Modifier.size(23.dp), tint = RemoteAccent)
-                    Column(Modifier.weight(1f)) {
-                        Text(destination.title, color = RemoteText, style = MaterialTheme.typography.titleMedium)
-                        Text(summaries.getValue(destination), color = RemoteMuted, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = RemoteMuted)
-                }
+                if (index > 0) SettingsDivider(start = 54.dp)
+                SettingsRow(destination.icon, destination.title, summaries.getValue(destination)) { onOpen(destination) }
             }
         }
+    }
+}
+
+/** The rounded card that groups settings. */
+@Composable
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(GlassRowShape)
+            .background(RemoteSurface)
+            .border(1.dp, RemoteBorder.copy(alpha = 0.55f), GlassRowShape),
+        content = content,
+    )
+}
+
+@Composable
+private fun SettingsDivider(start: Dp = 14.dp) {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = start, end = 14.dp),
+        color = RemoteBorder.copy(alpha = 0.38f),
+    )
+}
+
+/** A row that opens something. */
+@Composable
+private fun SettingsRow(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(icon, null, Modifier.size(23.dp), tint = RemoteAccent)
+        Column(Modifier.weight(1f)) {
+            Text(title, color = RemoteText, style = MaterialTheme.typography.titleMedium)
+            Text(detail, color = RemoteMuted, style = MaterialTheme.typography.bodySmall)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = RemoteMuted)
     }
 }
 
@@ -501,11 +502,7 @@ private fun AboutSection(isSupporter: Boolean, onOpenSupport: () -> Unit) {
         style = MaterialTheme.typography.labelMedium,
         modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
     )
-    Column(
-        Modifier.clip(RoundedCornerShape(18.dp))
-            .background(RemoteSurface)
-            .border(1.dp, RemoteBorder.copy(alpha = 0.55f), RoundedCornerShape(18.dp)),
-    ) {
+    SettingsCard {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -517,10 +514,7 @@ private fun AboutSection(isSupporter: Boolean, onOpenSupport: () -> Unit) {
                 Text("Version ${BuildConfig.VERSION_NAME}", color = RemoteMuted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        HorizontalDivider(
-            modifier = Modifier.padding(start = 54.dp, end = 14.dp),
-            color = RemoteBorder.copy(alpha = 0.38f),
-        )
+        SettingsDivider(start = 54.dp)
         Row(
             Modifier.fillMaxWidth()
                 .clickable(onClickLabel = "Support TVControl", onClick = onOpenSupport)
@@ -561,10 +555,7 @@ private fun AboutSection(isSupporter: Boolean, onOpenSupport: () -> Unit) {
                 )
             }
         }
-        HorizontalDivider(
-            modifier = Modifier.padding(start = 54.dp, end = 14.dp),
-            color = RemoteBorder.copy(alpha = 0.38f),
-        )
+        SettingsDivider(start = 54.dp)
         val uriHandler = LocalUriHandler.current
         Row(
             Modifier.fillMaxWidth()
@@ -600,13 +591,13 @@ private fun SettingsToggle(
                 haptics.play(if (it) Haptic.TOGGLE_ON else Haptic.TOGGLE_OFF)
                 onChange(it)
             })
-            .heightIn(min = 48.dp)
-            .padding(vertical = 10.dp),
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = RemoteText)
+            Text(title, color = RemoteText, style = MaterialTheme.typography.titleMedium)
             if (detail != null) {
                 Text(detail, color = RemoteMuted, style = MaterialTheme.typography.bodySmall)
             }
@@ -615,19 +606,9 @@ private fun SettingsToggle(
     }
 }
 
+/** The form's fields scroll; its buttons stay in view, also above the keyboard. */
 @Composable
-private fun SettingsLink(title: String, detail: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = RemoteText)
-            Text(detail, color = RemoteMuted, style = MaterialTheme.typography.bodySmall)
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = RemoteMuted)
-    }
-}
-
-@Composable
-private fun AddTvAppForm(
+private fun ColumnScope.AddTvAppForm(
     existingShortcuts: List<TvAppShortcut>,
     initialShortcut: TvAppShortcut?,
     platform: TvPlatform,
@@ -636,9 +617,10 @@ private fun AddTvAppForm(
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
-    var name by rememberSaveable(initialShortcut?.packageName) {
-        mutableStateOf(initialShortcut?.name.orEmpty())
+    var nameField by rememberSaveable(initialShortcut?.packageName, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initialShortcut?.name.orEmpty()))
     }
+    val name = nameField.text
     var packageField by rememberSaveable(initialShortcut?.packageName, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(initialShortcut?.packageName.orEmpty()))
     }
@@ -676,160 +658,175 @@ private fun AddTvAppForm(
     }
     val selectedIconBitmap = rememberShortcutIconBitmap(iconUri, packageField.text.trim(), name.trim()).value
 
-    OutlinedTextField(
-        value = name,
-        onValueChange = {
-            name = it
-            showNameSuggestions = true
-            validationMessage = null
-        },
-        modifier = Modifier.fillMaxWidth().onFocusChanged { nameFocused = it.isFocused },
-        label = { Text("App name") },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-    )
-    val query = name.trim()
-    if (nameFocused && showNameSuggestions && query.isNotEmpty()) {
-        val otherPackageIds = existingShortcuts
-            .filterNot { it.packageName == initialShortcut?.packageName }
-            .map { it.packageName }
-            .toSet()
-        shortcutSuggestions(platform, installedApps, packageField.text.trim())
-            .filter { suggestion -> suggestion.matchesQuery(query) }
-            .filterNot { suggestion -> suggestion.allIds.any { it in otherPackageIds } }
-            .sortedByDescending { it.name.startsWith(query, ignoreCase = true) }
-            .take(4)
-            .forEach { app ->
-                TextButton(
-                    onClick = {
-                        name = app.name
-                        packageField = TextFieldValue(app.id)
-                        showNameSuggestions = false
-                        validationMessage = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    ShortcutIcon(TvAppShortcut(app.name, app.id), Modifier.size(22.dp))
-                    Text(app.name, modifier = Modifier.padding(start = 10.dp))
+    // A new shortcut starts with its name, so the keyboard is ready for it.
+    val nameFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (initialShortcut == null) nameFocus.requestFocus() }
+    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+        GlassTextField(
+            label = "App name",
+            value = nameField,
+            onValueChange = { entered ->
+                if (entered.text != name) {
+                    showNameSuggestions = true
+                    validationMessage = null
+                }
+                nameField = entered
+            },
+            modifier = Modifier.focusRequester(nameFocus).onFocusChanged { nameFocused = it.isFocused },
+            placeholder = "Netflix",
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
+        )
+        val query = name.trim()
+        if (nameFocused && showNameSuggestions && query.isNotEmpty()) {
+            val otherPackageIds = existingShortcuts
+                .filterNot { it.packageName == initialShortcut?.packageName }
+                .map { it.packageName }
+                .toSet()
+            val suggestions = shortcutSuggestions(platform, installedApps, packageField.text.trim())
+                .filter { suggestion -> suggestion.matchesQuery(query) }
+                .filterNot { suggestion -> suggestion.allIds.any { it in otherPackageIds } }
+                .sortedByDescending { it.name.startsWith(query, ignoreCase = true) }
+                .take(4)
+            if (suggestions.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                SettingsCard {
+                    suggestions.forEachIndexed { index, app ->
+                        if (index > 0) SettingsDivider(start = 48.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClickLabel = "Use ${app.name}", role = Role.Button) {
+                                    nameField = TextFieldValue(app.name, TextRange(app.name.length))
+                                    packageField = TextFieldValue(app.id)
+                                    showNameSuggestions = false
+                                    validationMessage = null
+                                }
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ShortcutIcon(TvAppShortcut(app.name, app.id), Modifier.size(22.dp))
+                            Text(app.name, color = RemoteText, fontSize = 15.sp, modifier = Modifier.padding(start = 12.dp))
+                        }
+                    }
                 }
             }
-    }
-    Spacer(Modifier.height(8.dp))
-    OutlinedTextField(
-        value = packageField,
-        onValueChange = { entered ->
-            if (entered.text != packageField.text) validationMessage = null
-            packageField = entered
-        },
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text(if (platform == TvPlatform.ANDROID_TV) "TV package ID" else "${platform.displayName} app ID") },
-        placeholder = {
-            Text(if (platform == TvPlatform.ANDROID_TV) "com.example.tvapp" else appIdExample(platform).orEmpty())
-        },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Uri,
-            autoCorrectEnabled = false,
-            imeAction = ImeAction.Next,
-        ),
-    )
-    Spacer(Modifier.height(8.dp))
-    OutlinedTextField(
-        value = iconLinkField,
-        onValueChange = { entered ->
-            if (entered.text != iconLinkField.text) {
-                validationMessage = null
-            }
-            iconLinkField = entered
-        },
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text("HTTPS SVG / image link (optional)") },
-        placeholder = { Text("https://example.com/icon.svg") },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Uri,
-            autoCorrectEnabled = false,
-            imeAction = ImeAction.Done,
-        ),
-    )
-    Spacer(Modifier.height(12.dp))
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(54.dp)
-                .background(RemoteSurface, RoundedCornerShape(14.dp))
-                .border(1.dp, RemoteBorder, RoundedCornerShape(14.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (selectedIconBitmap == null) {
-                Icon(Icons.Filled.Tv, contentDescription = null, tint = RemoteMuted)
-            } else {
-                Image(
-                    bitmap = selectedIconBitmap.bitmap,
-                    contentDescription = "Selected app icon",
-                    colorFilter = selectedIconBitmap.tint,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .padding(3.dp),
-                )
-            }
         }
-        Column {
-            OutlinedButton(
+        Spacer(Modifier.height(14.dp))
+        GlassTextField(
+            label = if (platform == TvPlatform.ANDROID_TV) "TV package ID" else "${platform.displayName} app ID",
+            value = packageField,
+            onValueChange = { entered ->
+                if (entered.text != packageField.text) validationMessage = null
+                packageField = entered
+            },
+            placeholder = if (platform == TvPlatform.ANDROID_TV) "com.example.tvapp" else appIdExample(platform).orEmpty(),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Uri,
+                autoCorrectEnabled = false,
+                imeAction = ImeAction.Next,
+            ),
+        )
+        Spacer(Modifier.height(14.dp))
+        GlassTextField(
+            label = "Image link (optional)",
+            value = iconLinkField,
+            onValueChange = { entered ->
+                if (entered.text != iconLinkField.text) validationMessage = null
+                iconLinkField = entered
+            },
+            placeholder = "https://example.com/icon.svg",
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Uri,
+                autoCorrectEnabled = false,
+                imeAction = ImeAction.Done,
+            ),
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .background(RemoteSurface, RoundedCornerShape(16.dp))
+                    .border(1.dp, RemoteBorder.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selectedIconBitmap == null) {
+                    Icon(Icons.Filled.Tv, contentDescription = null, tint = RemoteMuted)
+                } else {
+                    Image(
+                        bitmap = selectedIconBitmap.bitmap,
+                        contentDescription = "Selected app icon",
+                        colorFilter = selectedIconBitmap.tint,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .padding(3.dp),
+                    )
+                }
+            }
+            PillButton(
+                label = if (iconUri == null) "Choose image" else "Change image",
                 enabled = !processingImage,
+                modifier = Modifier.weight(1f),
                 onClick = {
                     imagePicker.launch(arrayOf("image/png", "image/jpeg", "image/webp", "image/svg+xml", "application/xml", "text/xml"))
                 },
-            ) {
-                Text(if (iconUri == null) "Choose image" else "Change image")
-            }
+            )
             if (iconUri != null) {
-                TextButton(enabled = !processingImage, onClick = {
-                    iconUri = null
-                    iconLinkField = TextFieldValue()
-                    iconLoadError = false
-                }) { Text("Remove image") }
+                PillButton(
+                    label = "Remove",
+                    enabled = !processingImage,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        iconUri = null
+                        iconLinkField = TextFieldValue()
+                        iconLoadError = false
+                    },
+                )
             }
         }
-    }
-    if (iconLoadError) {
+        if (iconLoadError) {
+            Text(
+                text = "Could not load the image. Choose a valid PNG, JPEG, WebP, or SVG file.",
+                color = ProblemTint,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         Text(
-            text = "Could not load the image. Choose a valid PNG, JPEG, WebP, or SVG file.",
-            color = MaterialTheme.colorScheme.error,
+            text = if (platform != TvPlatform.ANDROID_TV) {
+                "Type the app’s name and pick it from the suggestions to fill in its ${platform.displayName} app ID. Apps installed on the connected TV are suggested. Choose a PNG, JPEG, WebP, or SVG file, or paste a direct HTTPS link to one."
+            } else {
+                "Pick a suggestion to fill in the package ID, or use the one shown in the TV app’s information screen. Images can be PNG, JPEG, WebP or SVG, from a file or a direct HTTPS link."
+            },
+            color = RemoteMuted,
             style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 8.dp),
         )
     }
-    Text(
-        text = if (platform != TvPlatform.ANDROID_TV) {
-            "Type the app’s name and pick it from the suggestions to fill in its ${platform.displayName} app ID. Apps installed on the connected TV are suggested. Choose a PNG, JPEG, WebP, or SVG file, or paste a direct HTTPS link to one."
-        } else {
-            "Use the package ID shown in the TV app's information screen. com.example.tvapp is only a format example. Choose a PNG, JPEG, WebP, or SVG file, or paste a direct HTTPS link to one."
-        },
-        color = RemoteMuted,
-        style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.padding(top = 8.dp),
-    )
     validationMessage?.let { message ->
         Text(
             text = message,
-            color = MaterialTheme.colorScheme.error,
+            color = ProblemTint,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(top = 8.dp),
         )
     }
     Spacer(Modifier.height(16.dp))
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
-    ) {
-        TextButton(onClick = onCancel) {
-            Text("Cancel")
-        }
-        Button(
+    PillRow {
+        PillButton(label = "Cancel", modifier = Modifier.weight(1f).fillMaxHeight(), onClick = onCancel)
+        PillButton(
+            label = when {
+                !processingImage -> if (initialShortcut == null) "Add app" else "Save changes"
+                iconLinkField.text.isNotBlank() -> "Downloading…"
+                else -> "Loading image…"
+            },
+            style = PillStyle.ACCENT,
+            enabled = !processingImage,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
             onClick = {
                 val normalizedPackage = packageField.text.trim()
                 val normalizedImageUrl = iconLinkField.text.trim().takeIf(String::isNotEmpty)
@@ -887,16 +884,7 @@ private fun AddTvAppForm(
                     )
                 }
             },
-            enabled = !processingImage,
-        ) {
-            Text(
-                when {
-                    !processingImage -> if (initialShortcut == null) "Add app" else "Save changes"
-                    iconLinkField.text.isNotBlank() -> "Downloading…"
-                    else -> "Loading image…"
-                },
-            )
-        }
+        )
     }
 }
 
@@ -1014,7 +1002,7 @@ private fun ReorderableShortcuts(
                             translationY = (liftedTop ?: rowTop) - index * rowHeight
                         }
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (isDragged) RemoteSurface else Color.Transparent)
+                        .background(if (isDragged) RemoteSurfaceHighlight else Color.Transparent)
                         .semantics { customActions = moveActions },
                     onEdit = { onEdit(shortcut) },
                     onRemove = { onRemove(shortcut) },
@@ -1037,7 +1025,9 @@ private data class ShortcutDrag(
 private fun List<TvAppShortcut>.moveShortcut(from: Int, to: Int): List<TvAppShortcut> =
     toMutableList().apply { add(to, removeAt(from)) }
 
-private val ShortcutRowHeight = 58.dp
+/** Grows a little with the phone's text size, so the two lines keep some space around them. */
+private val ShortcutRowHeight: Dp
+    @Composable get() = 58.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
 
 @Composable
 private fun ShortcutSettingsRow(
@@ -1089,8 +1079,8 @@ private fun ShortcutSettingsRow(
             ) {
                 ShortcutIcon(shortcut, Modifier.size(36.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(shortcut.name, color = RemoteText, maxLines = 1)
-                    Text(shortcut.packageName, color = RemoteMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    Text(shortcut.name, color = RemoteText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(shortcut.packageName, color = RemoteMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1099,15 +1089,14 @@ private fun ShortcutSettingsRow(
 
 @Composable
 internal fun ConfirmShortcutRemoval(shortcut: TvAppShortcut, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            KeepDialogFullScreen()
-            Text("Remove ${shortcut.name}?")
-        },
-        text = { Text("This removes the shortcut from this TV.") },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("Remove") } },
+    ConfirmDialog(
+        icon = Icons.Outlined.Delete,
+        title = "Remove ${shortcut.name}?",
+        message = "This removes the shortcut from this TV.",
+        confirmLabel = "Remove",
+        danger = true,
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
     )
 }
 

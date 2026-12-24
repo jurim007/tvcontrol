@@ -5,7 +5,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import android.os.SystemClock
 import android.Manifest
 import android.content.pm.PackageManager
-import android.view.HapticFeedbackConstants
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,10 +46,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.Input
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -69,21 +65,14 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.animateFloatAsState
@@ -103,6 +92,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -115,8 +105,8 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
@@ -168,14 +158,12 @@ internal fun RemoteScreen(
     val touchpadEnabled = layout.touchpadEnabled
     val savedTvs = layout.savedTvs
     val discoveredDevices by viewModel.discoveredDevices.collectAsStateWithLifecycle()
-    val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
+    val connection by viewModel.connectionState.collectAsStateWithLifecycle()
+    val connectionState = connection.withSavedName(savedTvs)
     val selectedTv = savedTvs.firstOrNull { it.id == shortcutTvId } ?: connectionState.device
-    val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(viewModel) {
-        viewModel.messages.collect { message ->
-            snackbarHostState.showSnackbar(message, duration = noticeDuration(message))
-        }
-    }
+    val noticeScope = rememberCoroutineScope()
+    val notices = remember { Notices(noticeScope) }
+    LaunchedEffect(viewModel) { viewModel.messages.collect(notices::show) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
@@ -236,6 +224,8 @@ internal fun RemoteScreen(
     val activity = LocalActivity.current
     var supportBannerVisible by rememberSaveable { mutableStateOf(true) }
     var supportSheetOpen by rememberSaveable { mutableStateOf(false) }
+    // Closing the sheet leads back to Remote settings when it was opened there.
+    var supportFromSettings by rememberSaveable { mutableStateOf(false) }
     var supportThanksOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(support) {
         support.messages.collect { message ->
@@ -244,7 +234,7 @@ internal fun RemoteScreen(
             if (message == SupportPurchases.THANK_YOU) {
                 supportThanksOpen = true
             } else {
-                snackbarHostState.showSnackbar(message, duration = noticeDuration(message))
+                notices.show(message)
             }
         }
     }
@@ -253,7 +243,6 @@ internal fun RemoteScreen(
         animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
         label = "support banner space",
     )
-    val scope = rememberCoroutineScope()
 
     // A gentle "success" pulse when a TV connects, so you can feel the remote is ready.
     val connectedTvId = connectionState.device?.id.takeIf { connectionState.phase == TvConnectionPhase.CONNECTED }
@@ -419,15 +408,26 @@ internal fun RemoteScreen(
                             }
                         }
                     }
+                    // A message takes the banner's place while it shows, rather than covering buttons.
+                    val bannerShown by animateFloatAsState(
+                        targetValue = if (notices.host.currentSnackbarData == null) 1f else 0f,
+                        animationSpec = tween(180),
+                        label = "support banner behind a message",
+                    )
                     if (supportBannerProgress > 0f) {
                         SupportBanner(
-                            onOpen = { supportSheetOpen = true },
+                            onOpen = {
+                                supportFromSettings = false
+                                supportSheetOpen = true
+                            },
                             onDismiss = { supportBannerVisible = false },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = fit.bottomGap.dp)
                                 .graphicsLayer {
-                                    alpha = supportBannerProgress
+                                    alpha = supportBannerProgress * bannerShown
+                                    // Fades without cutting off the glow around it.
+                                    compositingStrategy = CompositingStrategy.ModulateAlpha
                                     translationY = (1f - supportBannerProgress) *
                                         (SupportBannerHeight + fit.bottomGap).dp.toPx()
                                 },
@@ -435,81 +435,88 @@ internal fun RemoteScreen(
                     }
                     CompositionLocalProvider(LocalRemoteVibration provides (RemoteOption.VIBRATION in options)) {
                     RemoteNoticeHost(
-                        hostState = snackbarHostState,
+                        hostState = notices.host,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = fit.bottomGap.dp + bannerSpace.dp),
+                            .padding(bottom = fit.bottomGap.dp),
                     )
                     }
                 }
             }
         }
     }
-    if (supportThanksOpen) {
-        SupportThanksDialog(onDismiss = { supportThanksOpen = false })
-    }
-    if (supportSheetOpen && !supportState.owned) {
-        SupportSheet(
-            price = supportState.price,
-            onPurchase = { activity?.let(support::purchase) },
-            onRestore = support::restore,
-            onDismiss = { supportSheetOpen = false },
-        )
-    }
-    if (settingsOpen) {
-        val settingsState = rememberSaveableStateHolder()
-        if (connectionDialogMode == null) {
-            settingsState.SaveableStateProvider(shortcutTvId.orEmpty()) {
-                val tclInputsTvIds by viewModel.tclInputsTvIds.collectAsStateWithLifecycle()
-                RemoteSettingsDialog(
-                    shortcuts = shortcuts,
-                    options = options,
-                    onOptionChange = viewModel::setRemoteOption,
-                    tclInputsEnabled = connectionState.device?.id in tclInputsTvIds,
-                    onTclInputsChange = viewModel::setTclInputsEnabled,
-                    onRestoreDefaults = { viewModel.restoreRemoteDefaults(shortcutTvId) },
-                    onManageTvs = { connectionDialogMode = "manage" },
-                    onShortcutsChange = { viewModel.saveShortcuts(shortcutTvId, it) },
-                    connectionState = connectionState,
-                    platform = selectedPlatform,
-                    capabilities = capabilities,
-                    defaultShortcuts = viewModel.defaultShortcuts(selectedTv, connectionState),
-                    installedApps = connectionState.installedApps
-                        ?.takeIf { connectionState.device?.id == selectedTv?.id },
-                    isSupporter = supportState.owned,
-                    onOpenSupport = {
-                        settingsOpen = false
-                        if (supportState.owned) {
-                            scope.launch {
-                                val message = SupportPurchases.ALREADY_SUPPORTER
-                                snackbarHostState.showSnackbar(message, duration = noticeDuration(message))
+    CompositionLocalProvider(LocalRemoteVibration provides vibrationOn) {
+        if (supportThanksOpen) {
+            SupportThanksDialog(onDismiss = { supportThanksOpen = false })
+        }
+        if (supportSheetOpen && !supportState.owned) {
+            SupportSheet(
+                price = supportState.price,
+                onPurchase = { activity?.let(support::purchase) },
+                onRestore = support::restore,
+                onDismiss = {
+                    supportSheetOpen = false
+                    settingsOpen = supportFromSettings
+                },
+            )
+        }
+        if (settingsOpen) {
+            val settingsState = rememberSaveableStateHolder()
+            if (connectionDialogMode == null) {
+                settingsState.SaveableStateProvider(shortcutTvId.orEmpty()) {
+                    val tclInputsTvIds by viewModel.tclInputsTvIds.collectAsStateWithLifecycle()
+                    RemoteSettingsDialog(
+                        shortcuts = shortcuts,
+                        options = options,
+                        onOptionChange = viewModel::setRemoteOption,
+                        tclInputsEnabled = connectionState.device?.id in tclInputsTvIds,
+                        onTclInputsChange = viewModel::setTclInputsEnabled,
+                        onRestoreDefaults = { viewModel.restoreRemoteDefaults(shortcutTvId) },
+                        onManageTvs = { connectionDialogMode = "manage" },
+                        onShortcutsChange = { viewModel.saveShortcuts(shortcutTvId, it) },
+                        tvName = selectedTv?.name,
+                        connectionState = connectionState,
+                        platform = selectedPlatform,
+                        capabilities = capabilities,
+                        defaultShortcuts = viewModel.defaultShortcuts(selectedTv, connectionState),
+                        installedApps = connectionState.installedApps
+                            ?.takeIf { connectionState.device?.id == selectedTv?.id },
+                        isSupporter = supportState.owned,
+                        onOpenSupport = {
+                            settingsOpen = false
+                            if (supportState.owned) {
+                                notices.show(SupportPurchases.ALREADY_SUPPORTER)
+                            } else {
+                                supportFromSettings = true
+                                supportSheetOpen = true
                             }
-                        } else {
-                            supportSheetOpen = true
-                        }
-                    },
-                    onDismiss = { settingsOpen = false },
-                )
+                        },
+                        onDismiss = { settingsOpen = false },
+                    )
+                }
             }
         }
-    }
-    connectionDialogMode?.let { mode ->
-        TvConnectionDialog(
-            savedTvs = savedTvs,
-            discoveredDevices = discoveredDevices,
-            connectionState = connectionState,
-            manageOnly = mode == "manage",
-            repairDevice = selectedTv.takeIf { mode == "repair" },
-            onStartDiscovery = viewModel::startDiscovery,
-            onStopDiscovery = viewModel::stopDiscovery,
-            onBeginPairing = viewModel::beginPairing,
-            onCompletePairing = viewModel::completePairing,
-            onConnect = viewModel::connect,
-            onRename = viewModel::renameTv,
-            onRemove = viewModel::removeTv,
-            onCancelPairing = viewModel::cancelPairing,
-            onDismiss = { connectionDialogMode = null },
-        )
+        connectionDialogMode?.let { mode ->
+            TvConnectionDialog(
+                savedTvs = savedTvs,
+                discoveredDevices = discoveredDevices,
+                connectionState = connectionState,
+                manageOnly = mode == "manage",
+                repairDevice = selectedTv.takeIf { mode == "repair" },
+                onStartDiscovery = viewModel::startDiscovery,
+                onStopDiscovery = viewModel::stopDiscovery,
+                onBeginPairing = viewModel::beginPairing,
+                onCompletePairing = viewModel::completePairing,
+                onConnect = viewModel::connect,
+                onRename = viewModel::renameTv,
+                onRemove = viewModel::removeTv,
+                onCancelPairing = viewModel::cancelPairing,
+                onDismiss = {
+                    connectionDialogMode = null
+                    viewModel.onConnectionWindowClosed()
+                },
+            )
+        }
     }
 }
 
@@ -630,7 +637,7 @@ private fun DeviceHeader(
                     KeepPopupFullScreen()
                     if (savedTvs.isEmpty()) {
                         DropdownMenuItem(
-                            text = { Text("No saved TVs") },
+                            text = { Text("No TV added yet") },
                             onClick = {},
                             enabled = false,
                         )
@@ -639,21 +646,13 @@ private fun DeviceHeader(
                             DropdownMenuItem(
                                 text = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            Modifier
-                                                .size(8.dp)
-                                                .background(
-                                                    if (
-                                                        isSelectedConnected &&
-                                                        connectionState.device.id == device.id
-                                                    ) {
-                                                        Color(0xFF52D18A)
-                                                    } else {
-                                                        Color(0xFF777887)
-                                                    },
-                                                    CircleShape,
-                                                ),
-                                        )
+                                        val connected = isSelectedConnected && connectionState.device?.id == device.id
+                                        Box(Modifier.size(MenuIconSize), contentAlignment = Alignment.Center) {
+                                            Box(
+                                                Modifier.size(8.dp)
+                                                    .background(if (connected) SuccessTint else Color(0xFF777887), CircleShape),
+                                            )
+                                        }
                                         Spacer(Modifier.width(10.dp))
                                         Text(device.name)
                                     }
@@ -667,7 +666,7 @@ private fun DeviceHeader(
                     }
                     if (connectionState.needsPairing && connectionState.device?.id == selectedTv?.id) {
                         DropdownMenuItem(
-                            text = { Text("Pair again") },
+                            text = { MenuLabel("Pair again", Icons.Outlined.Refresh) },
                             onClick = {
                                 menuExpanded = false
                                 onRepairTv()
@@ -675,7 +674,7 @@ private fun DeviceHeader(
                         )
                     }
                     DropdownMenuItem(
-                        text = { Icon(Icons.Filled.Add, contentDescription = "Add TV") },
+                        text = { MenuLabel("Add TV", Icons.Filled.Add) },
                         onClick = {
                             menuExpanded = false
                             onAddTv()
@@ -683,7 +682,7 @@ private fun DeviceHeader(
                     )
                     HorizontalDivider(color = RemoteBorder.copy(alpha = 0.55f))
                     DropdownMenuItem(
-                        text = { Text("Remote settings") },
+                        text = { MenuLabel("Remote settings", Icons.Outlined.Settings) },
                         onClick = {
                             menuExpanded = false
                             onOpenSettings()
@@ -723,6 +722,17 @@ private fun DeviceHeader(
     }
 }
 
+private val MenuIconSize = 20.dp
+
+@Composable
+private fun MenuLabel(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = RemoteAccent, modifier = Modifier.size(MenuIconSize))
+        Spacer(Modifier.width(10.dp))
+        Text(label)
+    }
+}
+
 @Composable
 private fun TvTypeBadge(label: String) {
     Text(
@@ -753,11 +763,15 @@ private fun AppShortcutsGrid(
         modifier = modifier.padding(vertical = ShortcutGridPadding.dp),
         verticalArrangement = Arrangement.spacedBy(ShortcutRowGap.dp),
     ) {
-        shortcuts.chunked(ShortcutColumns).forEach { row ->
+        val rows = shortcuts.chunked(ShortcutColumns)
+        rows.forEach { row ->
+            // A shorter last row keeps the first row's button size, centered, instead of stretching.
+            val missing = rows.first().size - row.size
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (missing > 0) Spacer(Modifier.weight(missing / 2f))
                 row.forEach { shortcut ->
                     key(tvId, shortcut.packageName) {
                         RemoteTapTarget(
@@ -781,6 +795,7 @@ private fun AppShortcutsGrid(
                         }
                     }
                 }
+                if (missing > 0) Spacer(Modifier.weight(missing / 2f))
             }
         }
     }
@@ -860,6 +875,7 @@ private fun NavigationModeSelector(
                         if (isTouchpad) "Touchpad" else "D-pad",
                         color = emphasis,
                         style = MaterialTheme.typography.labelLarge,
+                        fontSize = MaterialTheme.typography.labelLarge.fontSize.scaledUpTo(1.2f),
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
