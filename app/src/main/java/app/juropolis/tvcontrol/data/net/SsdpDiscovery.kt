@@ -15,6 +15,7 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,7 +53,13 @@ internal class SsdpDiscovery(
         synchronized(lock) {
             if (job != null) return
             mutableDevices.value = emptyList()
-            job = scope.launch { search() }
+            job = scope.launch {
+                // Wi-Fi may drop and come back while the search is open.
+                retryOnNetworkError(
+                    delayMs = SEARCH_INTERVAL_MS,
+                    onError = { Log.w(TAG, "Discovery of $searchTargets interrupted", it) },
+                ) { search() }
+            }
         }
     }
 
@@ -75,10 +82,14 @@ internal class SsdpDiscovery(
         val failures = mutableMapOf<String, Pair<Int, Long>>()
         val found = linkedMapOf<String, TvDevice>()
         val state = Any()
+        val datagramSocket = DatagramSocket().apply { soTimeout = RECEIVE_TIMEOUT_MS }
         try {
             multicastLock?.acquire()
-            val datagramSocket = DatagramSocket().apply { soTimeout = RECEIVE_TIMEOUT_MS }
-            synchronized(lock) { socket = datagramSocket }
+            synchronized(lock) {
+                // Stopped before it got going; a newer search may already be running.
+                ensureActive()
+                socket = datagramSocket
+            }
             val queries = searchTargets.map { searchRequest(it).toByteArray(Charsets.US_ASCII) }
             val group = InetAddress.getByName(SSDP_ADDRESS)
             val buffer = ByteArray(2048)
@@ -126,12 +137,11 @@ internal class SsdpDiscovery(
                 }
             }
         } catch (error: IOException) {
-            if (synchronized(lock) { socket } != null) Log.w(TAG, "Discovery of $searchTargets stopped", error)
+            // Stopping closes the socket, which also ends up here; anything else is worth another try.
+            if (synchronized(lock) { socket === datagramSocket }) throw error
         } finally {
-            synchronized(lock) {
-                socket?.close()
-                socket = null
-            }
+            synchronized(lock) { if (socket === datagramSocket) socket = null }
+            datagramSocket.close()
             multicastLock?.takeIf { it.isHeld }?.release()
         }
         // The loop ended (discovery stopped): don't wait for lookups still running.
