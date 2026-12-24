@@ -1,5 +1,6 @@
 package app.juropolis.tvcontrol.ui
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.os.BatteryManager
 import android.os.PowerManager
 import android.view.MotionEvent
 import android.view.Window
+import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -36,12 +38,15 @@ import kotlinx.coroutines.launch
 /** How long the remote waits, untouched, before it starts to dim. */
 private const val IDLE_BEFORE_DIM_MS = 30_000L
 
-/** How dark the dimmed remote gets: the black drawn over it, from 0 (none) to 1 (black). */
-private const val DIMMED_SHADE = 0.78f
-
 /** Dimming is slow and gentle, starting almost imperceptibly. */
 private val DimEasing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
 private const val DIM_MS = 3_000
+
+/** How often the dimmed remote checks whether the room got lighter or darker. */
+private const val ROOM_LIGHT_CHECK_MS = 600L
+
+/** Following the room is quicker than dimming, so the remote visibly answers a light switch. */
+private const val FOLLOW_LIGHT_MS = 900
 
 /** Waking is quick but not abrupt: it starts fast and settles softly. */
 private val WakeEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
@@ -53,8 +58,10 @@ private const val LOW_BATTERY_PERCENT = 15
 /**
  * Keeps the phone's screen on while [enabled], dimming the remote after a while without a touch.
  *
- * The phone never locks by itself, so the remote is always ready. After [IDLE_BEFORE_DIM_MS]
- * untouched, the remote fades slowly to dark; a touch brings it back quickly. The dimmed remote
+ * The phone never locks by itself while the app is open, whatever its own screen timeout and
+ * whether or not a TV is connected, so the remote is always ready. After [IDLE_BEFORE_DIM_MS]
+ * untouched, the remote fades slowly to dark, as far as suits the light in the room, and follows
+ * that light while dimmed; a touch brings it back quickly. The dimmed remote
  * stays visible, so that touch also presses whatever it lands on. The phone's own brightness
  * setting is never changed. Any touch anywhere in the app counts as use, as do the phone's
  * volume keys. It stops on battery saver or low battery.
@@ -70,10 +77,14 @@ internal fun KeepAwake(
     val active = enabled && batteryAllows
     val view = LocalView.current
     DisposableEffect(view, active) {
-        view.keepScreenOn = active
-        onDispose { view.keepScreenOn = false }
+        // Set on the window, not with View.keepScreenOn: after leaving the app and coming back,
+        // Android no longer lets go of the screen when the view's flag is cleared.
+        val window = (view.context as? Activity)?.window
+        if (active) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 
+    val roomLight = rememberRoomLight(enabled = active && focused)
     val shade = remember { Animatable(0f) }
     LaunchedEffect(active, focused) {
         if (!active || !focused) {
@@ -97,7 +108,18 @@ internal fun KeepAwake(
             // Dims slowly, until the app is used again.
             val untouchedSince = RemoteActivity.lastAt.value
             coroutineScope {
-                val dimming = launch { shade.animateTo(DIMMED_SHADE, tween(DIM_MS, easing = DimEasing)) }
+                val dimming = launch {
+                    var earlier = shadeForLight(roomLight.value)
+                    shade.animateTo(earlier, tween(DIM_MS, easing = DimEasing))
+                    while (true) {
+                        delay(ROOM_LIGHT_CHECK_MS)
+                        val latest = shadeForLight(roomLight.value)
+                        nextShade(shade.value, earlier, latest)?.let {
+                            shade.animateTo(it, tween(FOLLOW_LIGHT_MS, easing = DimEasing))
+                        }
+                        earlier = latest
+                    }
+                }
                 RemoteActivity.lastAt.first { it != untouchedSince }
                 dimming.cancel()
             }

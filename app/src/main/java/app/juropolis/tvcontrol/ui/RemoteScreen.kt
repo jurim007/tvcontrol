@@ -263,9 +263,9 @@ internal fun RemoteScreen(
         if (connectedTvId != null) RemoteHaptics(view, vibrationOn).play(Haptic.SUCCESS)
     }
 
-    // Off by default; only while connected, so the phone can lock when the remote isn’t in use.
+    // Off by default. When on, it holds even without a TV: a dropped connection mustn’t lock the phone.
     KeepAwake(
-        enabled = RemoteOption.KEEP_SCREEN_ON in options && connectionState.phase == TvConnectionPhase.CONNECTED,
+        enabled = RemoteOption.KEEP_SCREEN_ON in options,
         modifier = modifier,
     ) {
         BoxWithConstraints(
