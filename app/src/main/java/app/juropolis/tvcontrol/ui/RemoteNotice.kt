@@ -3,6 +3,7 @@ package app.juropolis.tvcontrol.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -98,6 +100,8 @@ internal fun RemoteNoticeCard(notice: Notice, onDismiss: () -> Unit, modifier: M
             .clip(NoticeShape)
             .background(Brush.linearGradient(listOf(Color(0xFF1E2034), Color(0xFF14152A), Color(0xFF101120))))
             .border(1.dp, tint.copy(alpha = 0.38f), NoticeShape)
+            // A tap anywhere on it closes it, and never reaches what's underneath.
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
             .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = if (notice.detail == null) Alignment.CenterVertically else Alignment.Top,
