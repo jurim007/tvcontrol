@@ -28,7 +28,7 @@ MAKE IT YOURS
 • Turn volume, channels, Mute, Source, Type, shortcuts, the mic and the D-pad/touchpad switch on or off, or hide the whole bottom bar.
 • Keep screen on: the phone won't lock while you watch, and the remote dims until you touch it.
 • Each TV keeps its own layout.
-• The remote always fits on one screen. It never scrolls, and it shrinks to fit small phones, landscape and split screen.
+• The remote always fits on one screen. It never scrolls, and it shrinks to fit small phones and split screen.
 
 PRIVATE BY DESIGN
 • No account, no sign-in, no ads, no analytics.

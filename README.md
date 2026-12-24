@@ -111,7 +111,7 @@ Open the **TV selector**, then **Remote settings**.
 
 - **Remote layout** turns each part of the remote on or off: the D-pad / Touchpad switch, the TV type badge, volume, channels, Mute, Source, Type, app shortcuts and the microphone. Turn off Mute, Source and Type to hide the whole bottom bar. The rest of the remote grows to use the free space. If you hide the D-pad / Touchpad switch, the remote keeps whichever one you were using.
 - **Button behavior** lets your phone's **volume keys** control the TV, and turns **vibration** on or off.
-- **Keep screen on**, also in **Button behavior**, stops the phone from locking while it's connected to a TV. After 30 seconds without a touch, the remote slowly dims, and any touch brings it back. It's off at first, and it turns itself off on battery saver or when the battery runs low.
+- **Keep screen on**, also in **Button behavior**, stops the phone from locking while the app is open, whatever screen timeout the phone has. After 30 seconds without a touch, the remote slowly dims, more in a dark room and less in a bright one, and any touch brings it back. It's off at first, and it turns itself off on battery saver or when the battery runs low.
 - **Restore defaults** resets the current TV's layout and shortcuts. Your other TVs and their pairings stay as they are.
 
 <p align="center">
@@ -122,7 +122,7 @@ Open the **TV selector**, then **Remote settings**.
   <img src="docs/images/remote-minimal.png" alt="The same remote with most extras turned off" width="240">
 </p>
 
-The remote always fits on one screen. On small phones, in landscape or in split screen, it gently shrinks to fit instead of cutting anything off.
+The remote always fits on one screen. On small phones or in split screen, it gently shrinks to fit instead of cutting anything off. Phones stay upright, and tablets can rotate.
 
 ## App shortcuts
 
