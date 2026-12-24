@@ -40,8 +40,8 @@ android {
         applicationId = "app.juropolis.tvcontrol"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4005000
-        versionName = "4.5.0"
+        versionCode = 4006000
+        versionName = "4.6.0"
     }
 
     signingConfigs {

@@ -1,7 +1,8 @@
-What's new in 4.5.0:
+What's new in 4.6.0:
 
-• A new startup screen that connects to your TV while the logo plays
-• Buttons you press while the app reconnects are no longer lost
-• Opens faster, and finds a TV that changed address in about a second
-• The status dot turns red when a sleeping TV switches off, and green again as soon as it's back on
-• Holding backspace in Type stops when the text is gone, instead of acting as Back
+• Keep screen on now holds for as long as the app is open, even when the TV is off
+• The dimmed remote follows the light in the room: darker at night, easier to read by day
+• Refreshed settings and TV windows, which also fit phones with large text
+• The remote stays upright on phones. Tablets can still rotate
+• Reconnects by itself in more cases, and no longer loses presses while reconnecting
+• Fixed crashes when cancelling pairing or closing the app
