@@ -72,7 +72,7 @@ Step-by-step setup for each TV is on the website: [Android TV](https://tvcontrol
 ## Getting started
 
 1. **Turn on your TV** and make sure it and your phone are on the **same Wi-Fi network**.
-2. Open TVControl, tap the **TV selector** at the top, then tap **+**.
+2. Open TVControl, tap the **TV selector** at the top, then tap **Add TV**.
 3. Under **Nearby TVs**, tap **Pair** next to your TV. If your TV isn't listed, type its IP address and tap **Add by IP**.
 4. Finish pairing:
    - **Android TV and Google TV** show a six-character code. Type it into TVControl and tap **Pair and connect**.
