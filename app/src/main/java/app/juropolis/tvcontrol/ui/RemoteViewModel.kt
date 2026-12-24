@@ -2,12 +2,14 @@ package app.juropolis.tvcontrol.ui
 
 import app.juropolis.tvcontrol.data.net.actionFailureMessage
 import android.app.Application
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.juropolis.tvcontrol.data.AppShortcutPreferences
 import app.juropolis.tvcontrol.data.TvRemoteRouter
 import app.juropolis.tvcontrol.data.net.KnockResult
+import app.juropolis.tvcontrol.data.net.OffTvWatch
 import app.juropolis.tvcontrol.data.net.knock
 import app.juropolis.tvcontrol.domain.PressAndHoldController
 import app.juropolis.tvcontrol.domain.RemoteCommand
@@ -41,6 +43,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     private var voiceJob: Job? = null
     private var connectJob: Job? = null
+    private var pairingJob: Job? = null
+    private var returnJob: Job? = null
+    /** The unreachable TV that Power is waking right now. */
+    private var turningOn: TvDevice? = null
+    private val offTvWatch = OffTvWatch()
     private var livenessJob: Job? = null
     @Volatile private var inBackground = false
     private var stopRecording: CompletableDeferred<Unit>? = null
@@ -60,9 +67,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
-            val saved = shortcutPreferences.savedTvs.first()
-            val selectedId = shortcutPreferences.selectedTvId.first()
-            saved.firstOrNull { it.id == selectedId }?.let(::connect)
+            selectedSavedTv()?.let(::connect)
         }
         viewModelScope.launch {
             connectionState.collect { state ->
@@ -132,6 +137,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun send(command: RemoteCommand) {
         val state = connectionState.value
         val device = state.device
+        // Already turning this TV on: another Power would turn it straight off again.
+        if (command == RemoteCommand.Power && device != null && device.id == turningOn?.id) return
         if (command == RemoteCommand.Power && device?.platform == TvPlatform.ANDROID_TV &&
             state.phase == TvConnectionPhase.ERROR && !state.needsPairing
         ) {
@@ -155,6 +162,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
      */
     private fun wakeAndTurnOn(device: TvDevice) {
         cancelRelocation()
+        turningOn = device
         connectJob = viewModelScope.launch {
             try {
                 val connected = remoteController.connectOrRelocate(
@@ -170,6 +178,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 if (connectionState.value.phase != TvConnectionPhase.ERROR) {
                     reportFailure("Could not connect to the TV", error)
                 }
+            } finally {
+                if (turningOn === device) turningOn = null
             }
         }
     }
@@ -287,12 +297,26 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             val state = connectionState.value
             if (state.phase == TvConnectionPhase.ERROR && !state.needsPairing) {
                 // Reconnecting gave up while the phone was locked; try the selected TV again now.
-                val selectedId = shortcutPreferences.selectedTvId.first()
-                shortcutPreferences.savedTvs.first().firstOrNull { it.id == selectedId }?.let(::connect)
+                selectedSavedTv()?.let(::connect)
+            } else if (state.turnedOffAt != null) {
+                // Turned off from the app; its own remote may have turned it back on since.
+                val hasShutDown = SystemClock.elapsedRealtime() - state.turnedOffAt >= SHUTDOWN_MS
+                if (hasShutDown) connectIfStillOff(state) { it }
             } else {
                 remoteController.checkConnection()
             }
         }
+    }
+
+    /** Connects to the TV in [state], which was turned off from the app, if it answers and [isBackOn] agrees. */
+    private suspend fun connectIfStillOff(state: TvConnectionState, isBackOn: (answersAsOn: Boolean) -> Boolean) {
+        val device = state.device ?: return
+        if (isBackOn(remoteController.answersAsOn(device)) && connectionState.value == state) connect(device)
+    }
+
+    private suspend fun selectedSavedTv(): TvDevice? {
+        val selectedId = shortcutPreferences.selectedTvId.first()
+        return shortcutPreferences.savedTvs.first().firstOrNull { it.id == selectedId }
     }
 
     fun startHolding(command: RemoteCommand) {
@@ -304,6 +328,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun startDiscovery() {
+        returnJob?.cancel()
         remoteController.startDiscovery()
     }
 
@@ -313,14 +338,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun beginPairing(device: TvDevice) {
         cancelRelocation()
-        viewModelScope.launch {
+        returnJob?.cancel()
+        pairingJob = viewModelScope.launch {
             try {
-                val paired = remoteController.beginPairing(device)
-                if (paired != null) {
-                    // webOS and Samsung TVs approve the connection on screen, and Roku needs no pairing.
-                    shortcutPreferences.saveTv(paired)
-                    remoteController.connect(paired)
-                }
+                // webOS and Samsung TVs approve the connection on screen, and Roku needs no pairing.
+                remoteController.beginPairing(device)?.let(::connectPaired)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -334,7 +356,21 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun completePairing(pin: String, deviceName: String) {
         viewModelScope.launch {
             try {
-                val device = remoteController.completePairing(pin, deviceName)
+                connectPaired(remoteController.completePairing(pin, deviceName))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (connectionState.value.phase != TvConnectionPhase.ERROR) {
+                    reportFailure("Could not pair with the TV", error)
+                }
+            }
+        }
+    }
+
+    /** Saves a newly paired TV and connects to it; giving up on pairing no longer stops this. */
+    private fun connectPaired(device: TvDevice) {
+        connectJob = viewModelScope.launch {
+            try {
                 shortcutPreferences.saveTv(device)
                 remoteController.connect(device)
             } catch (error: CancellationException) {
@@ -348,8 +384,21 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelPairing() {
+        pairingJob?.cancel()
         viewModelScope.launch {
             remoteController.cancelPendingPairing()
+        }
+    }
+
+    /**
+     * Goes back to the selected TV when the connection window closes without a new one: searching
+     * and pairing let go of the TV that was there before.
+     */
+    fun onConnectionWindowClosed() {
+        returnJob = viewModelScope.launch {
+            connectJob?.join()
+            val selected = selectedSavedTv() ?: return@launch
+            if (connectionState.value.lost(selected)) connect(selected)
         }
     }
 
@@ -394,6 +443,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             while (true) {
                 delay(LIVENESS_INTERVAL_MS)
                 val state = connectionState.value
+                // Turned off from the app: notice when its own remote turns it back on.
+                if (state.turnedOffAt != null) connectIfStillOff(state, offTvWatch::isBackOn) else offTvWatch.reset()
                 // Samsung's connection already pings the TV every 15 seconds on its own, and its
                 // check here would ask for the whole app list each time.
                 if (state.phase == TvConnectionPhase.CONNECTED && state.device?.platform != TvPlatform.SAMSUNG) {
@@ -469,6 +520,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private companion object {
         const val TAG = "TVControl"
         const val LIVENESS_INTERVAL_MS = 8_000L
+        /** A TV still answers for a while after it's turned off. */
+        const val SHUTDOWN_MS = 20_000L
     }
 }
 
