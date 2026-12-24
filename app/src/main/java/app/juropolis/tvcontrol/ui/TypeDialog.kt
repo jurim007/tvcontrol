@@ -60,7 +60,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -93,7 +92,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val CardShape = RoundedCornerShape(28.dp)
 private val FieldShape = RoundedCornerShape(18.dp)
 private val KeyShape = RoundedCornerShape(16.dp)
 
@@ -142,7 +140,11 @@ internal fun TypeDialog(
     // Opens with the keyboard up, ready to type.
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        // A tap that just misses the box must not throw away what's typed.
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = !hasText),
+    ) {
         ResizeDialogForKeyboard()
         KeepDialogFullScreen()
         SizeDialogWindow(maxWidth = 460.dp)
@@ -150,9 +152,7 @@ internal fun TypeDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 // The same see-through glass as Remote settings, so the remote shows faintly behind.
-                .clip(CardShape)
-                .background(Brush.linearGradient(listOf(Color(0xF01B1D30), Color(0xF011121E), Color(0xF00D0E19))))
-                .border(1.dp, RemoteBorder, CardShape)
+                .glassCard()
                 .padding(horizontal = 18.dp, vertical = 18.dp),
         ) {
             // Header: what this is and which TV it types on.
@@ -257,6 +257,7 @@ internal fun TypeDialog(
                 TypeKey(
                     icon = Icons.Outlined.ContentPaste,
                     label = "Paste",
+                    weight = 1.3f,
                     onClick = {
                         val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
                         val pasted = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
@@ -343,7 +344,7 @@ private fun RowScope.TypeKey(
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
         }
-        Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = tint, fontSize = 13.sp.scaledUpTo(1.15f), fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

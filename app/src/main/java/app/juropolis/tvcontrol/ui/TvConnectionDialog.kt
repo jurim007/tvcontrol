@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -40,19 +41,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Tv
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,28 +66,31 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import app.juropolis.tvcontrol.domain.TvConnectionPhase
 import app.juropolis.tvcontrol.domain.TvConnectionState
 import app.juropolis.tvcontrol.domain.TvDevice
 import app.juropolis.tvcontrol.domain.TvPlatform
+import app.juropolis.tvcontrol.domain.isValidTvAddress
 import app.juropolis.tvcontrol.domain.tvTypeLabel
 import app.juropolis.tvcontrol.ui.theme.RemoteAccent
 import app.juropolis.tvcontrol.ui.theme.RemoteBorder
@@ -99,12 +99,7 @@ import app.juropolis.tvcontrol.ui.theme.RemoteSurface
 import app.juropolis.tvcontrol.ui.theme.RemoteText
 import kotlinx.coroutines.delay
 
-private val CardShape = RoundedCornerShape(28.dp)
-private val RowShape = RoundedCornerShape(18.dp)
-private val FieldShape = RoundedCornerShape(18.dp)
 private val CodeShape = RoundedCornerShape(12.dp)
-private val Success = Color(0xFF52D18A)
-private val Problem = Color(0xFFFF9A9A)
 
 /**
  * Finds TVs, pairs with them and manages the saved ones, in the same glass card as the typing box.
@@ -141,13 +136,15 @@ fun TvConnectionDialog(
     var searchRound by remember { mutableStateOf(0) }
     // Whether this pairing has moved past the state it started from, so an earlier connection to
     // another TV isn't mistaken for this one succeeding.
-    var sawProgress by remember { mutableStateOf(false) }
+    var sawProgress by rememberSaveable { mutableStateOf(false) }
+    // Bumped each time the app comes back to the screen.
+    var returns by remember { mutableStateOf(0) }
     // Why the last attempt failed; kept here because restarting the search resets the TV state.
     var failure by remember { mutableStateOf<String?>(null) }
 
     fun close() {
         onStopDiscovery()
-        if (connectionState.phase == TvConnectionPhase.PAIRING) onCancelPairing()
+        if (pairingStarted) onCancelPairing()
         onDismiss()
     }
 
@@ -163,7 +160,7 @@ fun TvConnectionDialog(
     }
 
     fun backToList() {
-        if (connectionState.phase == TvConnectionPhase.PAIRING) onCancelPairing()
+        onCancelPairing()
         pairingStarted = false
         sawProgress = false
         pin = ""
@@ -171,8 +168,19 @@ fun TvConnectionDialog(
         onStartDiscovery()
     }
 
-    LaunchedEffect(manageOnly, repairDevice?.id) {
-        if (repairDevice != null && !pairingStarted) {
+    // Leaving the app cancels pairing (see RemoteScreen). A new TV is then picked from the list
+    // again; a saved one is asked again as soon as the app is back.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        val paired = sawProgress && connectionState.phase in setOf(TvConnectionPhase.CONNECTING, TvConnectionPhase.CONNECTED)
+        if (!paired) {
+            pairingStarted = false
+            sawProgress = false
+            pin = ""
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { returns++ }
+    LaunchedEffect(manageOnly, repairDevice?.id, returns) {
+        if (repairDevice != null && !pairingStarted && failure == null) {
             pairingStarted = true
             onBeginPairing(repairDevice)
         } else if (repairDevice == null && !manageOnly) {
@@ -208,7 +216,11 @@ fun TvConnectionDialog(
         }
     }
 
-    Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(
+        onDismissRequest = ::close,
+        // A tap beside the window must not cancel pairing halfway through the code.
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = pin.isEmpty()),
+    ) {
         ResizeDialogForKeyboard()
         KeepDialogFullScreen()
         SizeDialogWindow(maxWidth = 480.dp)
@@ -217,16 +229,14 @@ fun TvConnectionDialog(
                 .fillMaxWidth()
                 .heightIn(max = dialogMaxHeight())
                 // The same see-through glass as the typing box and Remote settings.
-                .clip(CardShape)
-                .background(Brush.linearGradient(listOf(Color(0xF01B1D30), Color(0xF011121E), Color(0xF00D0E19))))
-                .border(1.dp, RemoteBorder, CardShape)
+                .glassCard()
                 .padding(18.dp),
         ) {
             val pairingDevice = connectionState.device.takeIf { pairingStarted } ?: repairDevice
             // Everything from tapping a TV until it's connected, except a failure, which goes back
             // to the list with the reason on top.
             val inPairing = !manageOnly && pairingStarted && phase != TvConnectionPhase.ERROR
-            Header(
+            GlassHeader(
                 title = when {
                     manageOnly -> "Manage TVs"
                     connected -> "Connected"
@@ -239,7 +249,7 @@ fun TvConnectionDialog(
                     else -> "On the same Wi-Fi as this phone"
                 },
                 onClose = ::close,
-            )
+            ) { IconBadge(Icons.Outlined.Tv) }
             Spacer(Modifier.height(16.dp))
 
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -287,7 +297,7 @@ fun TvConnectionDialog(
                             error = localError,
                             onAdd = {
                                 val host = manualHost.trim()
-                                if (!HOST_PATTERN.matches(host)) {
+                                if (!isValidTvAddress(host)) {
                                     haptics.play(Haptic.ERROR)
                                     localError = "Enter a valid IP address, like 192.168.1.20."
                                 } else {
@@ -302,9 +312,9 @@ fun TvConnectionDialog(
             // Bottom actions only where there's a step to finish or leave.
             if (inPairing && !connected) {
                 Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillRow {
                     if (repairDevice == null) {
-                        PillButton(label = "Back", modifier = Modifier.weight(1f), onClick = {
+                        PillButton(label = "Back", modifier = Modifier.weight(1f).fillMaxHeight(), onClick = {
                             haptics.play(Haptic.TAP)
                             backToList()
                         })
@@ -312,9 +322,9 @@ fun TvConnectionDialog(
                     if (phase == TvConnectionPhase.PAIRING && connectionState.pairingReady) {
                         PillButton(
                             label = "Pair and connect",
-                            accent = true,
+                            style = PillStyle.ACCENT,
                             enabled = pin.length == PIN_LENGTH,
-                            modifier = Modifier.weight(1.6f),
+                            modifier = Modifier.weight(1.6f).fillMaxHeight(),
                             onClick = {
                                 haptics.play(Haptic.TAP)
                                 onCompletePairing(pin, pendingName)
@@ -333,57 +343,18 @@ fun TvConnectionDialog(
         }
     }
     savedTvs.firstOrNull { it.id == removingId }?.let { device ->
-        AlertDialog(
-            onDismissRequest = { removingId = null },
-            title = {
-                KeepDialogFullScreen()
-                Text("Remove ${device.name}?")
+        ConfirmDialog(
+            icon = Icons.Outlined.Delete,
+            title = "Remove ${device.name}?",
+            message = "You’ll need to pair this TV again to use it.",
+            confirmLabel = "Remove",
+            danger = true,
+            onDismiss = { removingId = null },
+            onConfirm = {
+                onRemove(device.id)
+                removingId = null
             },
-            text = { Text("You’ll need to pair this TV again to use it.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    onRemove(device.id)
-                    removingId = null
-                }) { Text("Remove") }
-            },
-            dismissButton = { TextButton(onClick = { removingId = null }) { Text("Cancel") } },
         )
-    }
-}
-
-@Composable
-private fun Header(title: String, subtitle: String, onClose: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconBadge(Icons.Outlined.Tv)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            AnimatedContent(targetState = title, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) }, label = "title") {
-                Text(it, color = RemoteText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Text(subtitle, color = RemoteMuted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .clickable(onClickLabel = "Close", onClick = onClose),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Outlined.Close, contentDescription = "Close", tint = RemoteMuted, modifier = Modifier.size(20.dp))
-        }
-    }
-}
-
-@Composable
-private fun IconBadge(icon: ImageVector, tint: Color = RemoteAccent, size: Int = 42) {
-    Box(
-        modifier = Modifier
-            .size(size.dp)
-            .background(tint.copy(alpha = 0.13f), CircleShape)
-            .border(1.dp, tint.copy(alpha = 0.28f), CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size((size * 0.52f).dp))
     }
 }
 
@@ -434,9 +405,9 @@ private fun NearbyList(devices: List<TvDevice>, searchRound: Int, onPair: (TvDev
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RowShape)
+                .clip(GlassRowShape)
                 .background(RemoteSurface.copy(alpha = 0.7f))
-                .border(1.dp, RemoteBorder.copy(alpha = 0.35f), RowShape)
+                .border(1.dp, RemoteBorder.copy(alpha = 0.35f), GlassRowShape)
                 .padding(horizontal = 14.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -477,9 +448,9 @@ private fun NearbyList(devices: List<TvDevice>, searchRound: Int, onPair: (TvDev
             modifier = Modifier
                 .padding(top = 12.dp)
                 .fillMaxWidth()
-                .clip(RowShape)
+                .clip(GlassRowShape)
                 .background(RemoteAccent.copy(alpha = 0.06f))
-                .border(1.dp, RemoteAccent.copy(alpha = 0.18f), RowShape)
+                .border(1.dp, RemoteAccent.copy(alpha = 0.18f), GlassRowShape)
                 .padding(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -511,14 +482,14 @@ private fun TvCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RowShape)
+            .clip(GlassRowShape)
             .background(if (highlighted) RemoteAccent.copy(alpha = 0.08f) else RemoteSurface)
-            .border(1.dp, if (highlighted) RemoteAccent.copy(alpha = 0.35f) else RemoteBorder.copy(alpha = 0.55f), RowShape)
+            .border(1.dp, if (highlighted) RemoteAccent.copy(alpha = 0.35f) else RemoteBorder.copy(alpha = 0.55f), GlassRowShape)
             .clickable(onClickLabel = onClickLabel, onClick = onClick)
             .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconBadge(Icons.Outlined.Tv, tint = if (highlighted) Success else RemoteAccent, size = 38)
+        IconBadge(Icons.Outlined.Tv, tint = if (highlighted) SuccessTint else RemoteAccent, size = 38)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -540,7 +511,7 @@ private fun AddByAddress(value: String, onValueChange: (String) -> Unit, error: 
     var focused by remember { mutableStateOf(false) }
     val border by animateColorAsState(
         targetValue = when {
-            error != null -> Problem.copy(alpha = 0.7f)
+            error != null -> ProblemTint.copy(alpha = 0.7f)
             focused -> RemoteAccent.copy(alpha = 0.6f)
             else -> RemoteBorder.copy(alpha = 0.55f)
         },
@@ -554,9 +525,9 @@ private fun AddByAddress(value: String, onValueChange: (String) -> Unit, error: 
         modifier = Modifier
             .fillMaxWidth()
             .height(54.dp)
-            .clip(FieldShape)
+            .clip(GlassRowShape)
             .background(RemoteSurface)
-            .border(1.dp, border, FieldShape)
+            .border(1.dp, border, GlassRowShape)
             .padding(start = 16.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -586,11 +557,11 @@ private fun AddByAddress(value: String, onValueChange: (String) -> Unit, error: 
                 .clickable(enabled = canAdd, onClickLabel = "Add TV", onClick = onAdd),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color(0xFF14152A), modifier = Modifier.size(20.dp))
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = OnAccent, modifier = Modifier.size(20.dp))
         }
     }
     AnimatedVisibility(visible = error != null) {
-        Text(error.orEmpty(), color = Problem, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
+        Text(error.orEmpty(), color = ProblemTint, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
     }
 }
 
@@ -722,13 +693,14 @@ private fun CodeEntry(
         },
     )
     Spacer(Modifier.height(16.dp))
-    OutlinedTextField(
-        value = name,
-        onValueChange = { onNameChange(it.take(MAX_TV_NAME_LENGTH)) },
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text("TV name") },
-        singleLine = true,
-        shape = FieldShape,
+    var nameField by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(name)) }
+    GlassTextField(
+        label = "TV name",
+        value = nameField,
+        onValueChange = {
+            nameField = it.shortenedTo(MAX_TV_NAME_LENGTH)
+            onNameChange(nameField.text)
+        },
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
     )
 }
@@ -741,11 +713,11 @@ private fun ConnectedState(name: String?) {
             Box(
                 Modifier
                     .size(72.dp)
-                    .background(Success.copy(alpha = 0.14f), CircleShape)
-                    .border(1.dp, Success.copy(alpha = 0.4f), CircleShape),
+                    .background(SuccessTint.copy(alpha = 0.14f), CircleShape)
+                    .border(1.dp, SuccessTint.copy(alpha = 0.4f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.Check, contentDescription = null, tint = Success, modifier = Modifier.size(36.dp))
+                Icon(Icons.Filled.Check, contentDescription = null, tint = SuccessTint, modifier = Modifier.size(36.dp))
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -758,13 +730,13 @@ private fun ErrorCard(message: String, onRetry: (() -> Unit)?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RowShape)
-            .background(Problem.copy(alpha = 0.08f))
-            .border(1.dp, Problem.copy(alpha = 0.3f), RowShape)
+            .clip(GlassRowShape)
+            .background(ProblemTint.copy(alpha = 0.08f))
+            .border(1.dp, ProblemTint.copy(alpha = 0.3f), GlassRowShape)
             .padding(14.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = Problem, modifier = Modifier.size(18.dp))
+        Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = ProblemTint, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             // Messages are a short title, a line break, then what to do.
@@ -824,57 +796,45 @@ private fun ManageList(
 }
 
 @Composable
-private fun PillButton(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    accent: Boolean = false,
-    enabled: Boolean = true,
-) {
-    Box(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .alpha(if (enabled) 1f else 0.4f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (accent) RemoteAccent else RemoteSurface)
-            .border(1.dp, if (accent) RemoteAccent else RemoteBorder.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled, onClickLabel = label, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = if (accent) Color(0xFF14152A) else RemoteText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+private fun RenameTvDialog(device: TvDevice, onDismiss: () -> Unit, onRename: (String) -> Unit) {
+    val haptics = rememberRemoteHaptics()
+    // Opens with the name selected and the keyboard up, ready to type a new one.
+    var name by rememberSaveable(device.id, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(device.name, TextRange(0, device.name.length)))
+    }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    val trimmed = name.text.trim()
+    val canSave = trimmed.isNotEmpty() && trimmed != device.name
+    fun save() {
+        haptics.play(Haptic.TAP)
+        onRename(trimmed)
+    }
+    GlassDialog(onDismissRequest = onDismiss, dismissOnTapOutside = name.text == device.name) {
+        GlassHeader(title = "Rename TV", subtitle = device.name, onClose = onDismiss) { IconBadge(Icons.Outlined.Edit) }
+        Spacer(Modifier.height(16.dp))
+        GlassTextField(
+            label = "TV name",
+            value = name,
+            onValueChange = { name = it.shortenedTo(MAX_TV_NAME_LENGTH) },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (canSave) save() }),
+            modifier = Modifier.focusRequester(focusRequester),
+        )
+        Spacer(Modifier.height(16.dp))
+        PillRow {
+            PillButton(label = "Cancel", modifier = Modifier.weight(1f).fillMaxHeight(), onClick = {
+                haptics.play(Haptic.TAP)
+                onDismiss()
+            })
+            PillButton(label = "Save", style = PillStyle.ACCENT, enabled = canSave, modifier = Modifier.weight(1f).fillMaxHeight(), onClick = ::save)
+        }
     }
 }
 
-@Composable
-private fun RenameTvDialog(device: TvDevice, onDismiss: () -> Unit, onRename: (String) -> Unit) {
-    var name by rememberSaveable(device.id) { mutableStateOf(device.name) }
-    val trimmed = name.trim()
-    val canSave = trimmed.isNotEmpty() && trimmed != device.name
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            KeepDialogFullScreen()
-            Text("Rename TV")
-        },
-        text = {
-            ResizeDialogForKeyboard()
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it.take(MAX_TV_NAME_LENGTH) },
-                label = { Text("TV name") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Words,
-                    imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(onDone = { if (canSave) onRename(trimmed) }),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = { TextButton(onClick = { onRename(trimmed) }, enabled = canSave) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
+/** The same field with its text cut to [length], keeping the cursor where it was. */
+private fun TextFieldValue.shortenedTo(length: Int): TextFieldValue =
+    if (text.length <= length) this else copy(text = text.take(length))
 
 private const val MAX_TV_NAME_LENGTH = 40
 private const val PIN_LENGTH = 6
@@ -886,5 +846,3 @@ private val TIPS = listOf(
     "Still nothing? Type the TV’s IP address below. You’ll find it in the TV’s network settings.",
 )
 
-private val HOST_PATTERN =
-    Regex("(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")
