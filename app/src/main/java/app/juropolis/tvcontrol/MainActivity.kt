@@ -1,6 +1,8 @@
 package app.juropolis.tvcontrol
 
 import android.annotation.SuppressLint
+import android.content.pm.ActivityInfo
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -33,6 +35,9 @@ import app.juropolis.tvcontrol.ui.StartupSplash
 import app.juropolis.tvcontrol.ui.SupportViewModel
 import app.juropolis.tvcontrol.ui.theme.TVControlTheme
 
+/** The narrow side of the smallest tablets, in dp: Android's own line between phones and tablets. */
+private const val TABLET_MIN_WIDTH_DP = 600
+
 class MainActivity : ComponentActivity() {
     private val remoteViewModel by lazy { ViewModelProvider(this)[RemoteViewModel::class.java] }
     private val supportViewModel by lazy { ViewModelProvider(this)[SupportViewModel::class.java] }
@@ -42,6 +47,7 @@ class MainActivity : ComponentActivity() {
         // The system's launch screen is only the background; StartupSplash draws the logo.
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        keepPhonesUpright()
         val freshStart = savedInstanceState == null
         // Start connecting to the TV now, while the first screen is still being set up.
         remoteViewModel
@@ -90,6 +96,25 @@ class MainActivity : ComponentActivity() {
                     SideEffect { remoteReady = true }
                 }
             }
+        }
+    }
+
+    /**
+     * Phones stay in portrait, however they're held; tablets and unfolded foldables rotate freely.
+     * Decided here and not in the manifest, which can't tell them apart.
+     */
+    private fun keepPhonesUpright() {
+        // The whole screen's narrow side, so an app window in split screen isn't taken for a phone.
+        val narrowSideDp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val screen = windowManager.maximumWindowMetrics.bounds
+            minOf(screen.width(), screen.height()) / resources.displayMetrics.density
+        } else {
+            resources.configuration.smallestScreenWidthDp.toFloat()
+        }
+        requestedOrientation = if (narrowSideDp < TABLET_MIN_WIDTH_DP) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
