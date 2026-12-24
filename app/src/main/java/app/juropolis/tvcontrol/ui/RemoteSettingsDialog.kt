@@ -192,7 +192,7 @@ fun RemoteSettingsDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 680.dp)
+                .heightIn(max = dialogMaxHeight())
                 .background(
                     Brush.linearGradient(
                         listOf(
@@ -362,7 +362,7 @@ fun RemoteSettingsDialog(
                             ) { onOptionChange(RemoteOption.VIBRATION, it) }
                             SettingsToggle(
                                 title = "Keep screen on",
-                                detail = "While connected, the phone doesn’t lock and the remote dims after 30 seconds untouched. A touch wakes it.",
+                                detail = "The phone doesn’t lock while the app is open. After 30 seconds untouched, the remote dims to suit the room’s light. A touch wakes it.",
                                 enabled = RemoteOption.KEEP_SCREEN_ON in options,
                             ) { onOptionChange(RemoteOption.KEEP_SCREEN_ON, it) }
                         }

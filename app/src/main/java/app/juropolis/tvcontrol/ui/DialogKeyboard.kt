@@ -3,10 +3,12 @@ package app.juropolis.tvcontrol.ui
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import app.juropolis.tvcontrol.hideSystemBars
 
@@ -87,3 +89,10 @@ internal fun SizeDialogWindow(fraction: Float = 0.9f, maxWidth: Dp = Dp.Infinity
         }
     }
 }
+
+/**
+ * The most height a dialog may take: nearly all of the screen, leaving a little of the remote
+ * around it. It follows the screen rather than a fixed size, so large text has room to grow.
+ */
+@Composable
+internal fun dialogMaxHeight(): Dp = LocalConfiguration.current.screenHeightDp.dp * 0.92f

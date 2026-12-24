@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AllInclusive
@@ -41,9 +42,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -76,7 +81,7 @@ internal fun SupportSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 680.dp)
+                .heightIn(max = dialogMaxHeight())
                 .graphicsLayer {
                     alpha = entrance.value
                     val scale = 0.94f + 0.06f * entrance.value
@@ -90,79 +95,100 @@ internal fun SupportSheet(
                     ),
                     SheetShape,
                 )
-                .border(1.dp, RemoteBorder, SheetShape)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp),
+                .border(1.dp, RemoteBorder, SheetShape),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.heartHalo()) {
-                SupportHeart(Modifier.size(76.dp), iconSize = 42.dp, corner = 24.dp)
-            }
-            Spacer(Modifier.height(18.dp))
-            Text(
-                text = "Support TVControl",
-                color = RemoteText,
-                fontSize = 25.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Remove this banner permanently and support the ongoing development of the app.",
-                color = RemoteMuted,
-                fontSize = 15.sp,
-                lineHeight = 21.sp,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(20.dp))
+            // Only this part scrolls, on small screens or with large text; the buttons stay in view.
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0x6611121E), RoundedCornerShape(22.dp))
-                    .border(1.dp, RemoteBorder.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, top = 24.dp, end = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                SupportPerk(Icons.Outlined.DesktopAccessDisabled, "Remove this banner", "It won’t show again.")
-                PerkDivider()
-                SupportPerk(Icons.Outlined.AllInclusive, "Lifetime license", "One-time payment, no subscription.")
-                PerkDivider()
-                SupportPerk(Icons.Outlined.RocketLaunch, "Support development", "Help keep TVControl improving.")
-            }
-            Spacer(Modifier.height(22.dp))
-            Button(
-                onClick = onPurchase,
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = RemoteAccent,
-                    contentColor = Color(0xFF15142A),
-                ),
-            ) {
-                Text("Continue to Purchase", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                if (price != null) {
-                    Text("  ·  ", fontSize = 16.sp)
-                    Text(price, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.heartHalo()) {
+                    SupportHeart(Modifier.size(76.dp), iconSize = 42.dp, corner = 24.dp)
+                }
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    text = "Support TVControl",
+                    color = RemoteText,
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Remove this banner permanently and support the ongoing development of the app.",
+                    color = RemoteMuted,
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(20.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0x6611121E), RoundedCornerShape(22.dp))
+                        .border(1.dp, RemoteBorder.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    SupportPerk(Icons.Outlined.DesktopAccessDisabled, "Remove this banner", "It won’t show again.")
+                    PerkDivider()
+                    SupportPerk(Icons.Outlined.AllInclusive, "Lifetime license", "One-time payment, no subscription.")
+                    PerkDivider()
+                    SupportPerk(Icons.Outlined.RocketLaunch, "Support development", "Help keep TVControl improving.")
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = CircleShape,
-                border = androidx.compose.foundation.BorderStroke(1.dp, RemoteBorder),
+            Column(
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("Not Now", color = RemoteAccent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(22.dp))
+                Button(
+                    onClick = onPurchase,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RemoteAccent,
+                        contentColor = Color(0xFF15142A),
+                    ),
+                ) {
+                    // One line always: with large text it shrinks a little rather than cutting the price off.
+                    Text(
+                        text = buildAnnotatedString {
+                            append("Continue to Purchase")
+                            if (price != null) {
+                                withStyle(SpanStyle(fontWeight = FontWeight.Normal)) { append("  ·  ") }
+                                withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 1.06.em)) { append(price) }
+                            }
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 16.sp, stepSize = 0.5.sp),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                    shape = CircleShape,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, RemoteBorder),
+                ) {
+                    Text("Not Now", color = RemoteAccent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = onRestore) {
+                    Text("Restore purchase", color = RemoteMuted, fontSize = 14.sp)
+                }
+                Text(
+                    text = "One-time purchase through Google Play.",
+                    color = RemoteMuted.copy(alpha = 0.7f),
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                )
             }
-            Spacer(Modifier.height(4.dp))
-            TextButton(onClick = onRestore) {
-                Text("Restore purchase", color = RemoteMuted, fontSize = 14.sp)
-            }
-            Text(
-                text = "One-time purchase through Google Play.",
-                color = RemoteMuted.copy(alpha = 0.7f),
-                fontSize = 11.sp,
-                textAlign = TextAlign.Center,
-            )
         }
     }
 }

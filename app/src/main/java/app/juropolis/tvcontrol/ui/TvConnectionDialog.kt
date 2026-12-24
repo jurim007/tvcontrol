@@ -215,7 +215,7 @@ fun TvConnectionDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 640.dp)
+                .heightIn(max = dialogMaxHeight())
                 // The same see-through glass as the typing box and Remote settings.
                 .clip(CardShape)
                 .background(Brush.linearGradient(listOf(Color(0xF01B1D30), Color(0xF011121E), Color(0xF00D0E19))))
@@ -360,7 +360,7 @@ private fun Header(title: String, subtitle: String, onClose: () -> Unit) {
             AnimatedContent(targetState = title, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) }, label = "title") {
                 Text(it, color = RemoteText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             }
-            Text(subtitle, color = RemoteMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = RemoteMuted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Box(
             modifier = Modifier
@@ -833,7 +833,7 @@ private fun PillButton(
 ) {
     Box(
         modifier = modifier
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .alpha(if (enabled) 1f else 0.4f)
             .clip(RoundedCornerShape(16.dp))
             .background(if (accent) RemoteAccent else RemoteSurface)
