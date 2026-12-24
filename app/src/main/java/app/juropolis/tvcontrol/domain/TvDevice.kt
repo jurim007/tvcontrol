@@ -88,7 +88,26 @@ data class TvConnectionState(
     val detectedGoogleTv: Boolean? = null,
     /** Whether the TV's screen is on, for TVs that report it; false while it sleeps but stays reachable. */
     val tvAwake: Boolean? = null,
-)
+    /** When the TV was turned off from the app (SystemClock.elapsedRealtime), until it's connected again. */
+    val turnedOffAt: Long? = null,
+    /** Who made the connected TV, for TVs that say. */
+    val maker: String? = null,
+) {
+    /** Whether to offer opening TCL's Inputs panel; it stays where it's already on, so it can be turned off. */
+    fun offersTclInputs(alreadyOn: Boolean): Boolean =
+        phase == TvConnectionPhase.CONNECTED && device?.platform == TvPlatform.ANDROID_TV &&
+            (alreadyOn || maker == null || maker.contains("TCL", ignoreCase = true))
+
+    /** Whether the remote was left without [selected], the TV it should control, such as after adding another TV failed. */
+    fun lost(selected: TvDevice): Boolean = device?.id != selected.id &&
+        phase !in setOf(TvConnectionPhase.PAIRING, TvConnectionPhase.CONNECTING, TvConnectionPhase.CONNECTED)
+
+    /** This state with the TV's name as saved in [savedTvs]: the connection keeps the name it was opened with. */
+    fun withSavedName(savedTvs: List<TvDevice>): TvConnectionState {
+        val saved = savedTvs.firstOrNull { it.id == device?.id } ?: return this
+        return copy(device = device?.copy(name = saved.name))
+    }
+}
 
 /** The label for a TV's type badge, or null while an Android-based TV's type is unknown. */
 fun tvTypeLabel(tv: TvDevice?, state: TvConnectionState): String? {

@@ -170,4 +170,12 @@ class SamsungProtocolTest {
         assertFalse(TvCapability.MICROPHONE in tv.capabilities)
         assertTrue(tv.capabilities.containsAll(listOf(TvCapability.POWER, TvCapability.VOLUME, TvCapability.SOURCE)))
     }
+
+    @Test
+    fun tellsATvThatIsOnFromOneInStandby() {
+        fun isOn(device: String) = SamsungProtocol.parseDeviceInfo("""{"device":{$device}}""")?.isOn
+        assertEquals(true, isOn(""""PowerState":"on""""))
+        assertEquals(false, isOn(""""PowerState":"standby""""))
+        assertNull("older models don't say", isOn(""""modelName":"UE43""""))
+    }
 }

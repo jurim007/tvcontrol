@@ -1,5 +1,7 @@
 package app.juropolis.tvcontrol.data
 
+import app.juropolis.tvcontrol.data.net.KnockResult
+import app.juropolis.tvcontrol.data.net.knock
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
@@ -60,6 +62,9 @@ class TvRemoteRouter(context: Context) : RemoteController {
     /** The saved TV being looked for at a new address, shown as reconnecting meanwhile. */
     private val relocating = MutableStateFlow<TvDevice?>(null)
     private val lastRelocation = mutableMapOf<String, Long>()
+
+    /** Presses made during that search, sent once the TV is found. */
+    private val waitingCommands = WaitingCommands()
 
     override val connectionState: StateFlow<TvConnectionState> =
         combine(
@@ -187,10 +192,12 @@ class TvRemoteRouter(context: Context) : RemoteController {
                 releaseMessages(deliver = false)
                 relocating.value = null
                 connect(target)
+                waitingCommands.take().forEach(active::send)
                 return target
             }
         } finally {
             relocating.value = null
+            waitingCommands.clear()
             releaseMessages(deliver = true)
         }
     }
@@ -249,9 +256,22 @@ class TvRemoteRouter(context: Context) : RemoteController {
 
     override fun checkConnection() = active.checkConnection()
 
-    override fun send(command: RemoteCommand) = active.send(command)
+    override fun send(command: RemoteCommand) {
+        if (!waitForSearch(command)) active.send(command)
+    }
 
-    override fun startHolding(command: RemoteCommand, holdId: Long) = active.startHolding(command, holdId)
+    override fun startHolding(command: RemoteCommand, holdId: Long) {
+        if (!waitForSearch(command)) active.startHolding(command, holdId)
+    }
+
+    /** Holds [command] if the TV is being looked for; false if it can go out now. */
+    private fun waitForSearch(command: RemoteCommand): Boolean {
+        val device = relocating.value ?: return false
+        // Other TVs are turned on with a wake-up packet, which needs no connection.
+        if (command == RemoteCommand.Power && device.platform != TvPlatform.ANDROID_TV) return false
+        waitingCommands.add(command)
+        return true
+    }
 
     override fun stopHolding(holdId: Long) = active.stopHolding(holdId)
 
@@ -269,6 +289,14 @@ class TvRemoteRouter(context: Context) : RemoteController {
     override fun close() {
         controllers.values.forEach(RemoteController::close)
         scope.cancel()
+    }
+
+    /** Whether [device] answers as a TV that's switched on. Asking doesn't wake a sleeping TV. */
+    suspend fun answersAsOn(device: TvDevice): Boolean {
+        if (knock(device.host, device.port) != KnockResult.ANSWERED) return false
+        if (device.platform != TvPlatform.SAMSUNG) return true
+        // Samsung TVs may answer in standby too; newer models say which of the two it is.
+        return withContext(Dispatchers.IO) { SamsungRemoteController.readDeviceInfo(device.host)?.isOn } != false
     }
 
     /**

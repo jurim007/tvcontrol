@@ -2,6 +2,8 @@ package app.juropolis.tvcontrol.data.net
 
 import android.os.SystemClock
 import android.util.Log
+import app.juropolis.tvcontrol.data.NO_TV_CONNECTED
+import app.juropolis.tvcontrol.data.WaitingCommands
 import app.juropolis.tvcontrol.domain.RemoteCommand
 import app.juropolis.tvcontrol.domain.RemoteController
 import app.juropolis.tvcontrol.domain.TvConnectionPhase
@@ -50,6 +52,7 @@ internal abstract class LanRemoteController<S : LanRemoteController.Session> : R
 
     protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val outgoing = Channel<OutgoingAction<S>>(Channel.BUFFERED)
+    private val waitingCommands = WaitingCommands()
 
     protected val mutableConnectionState = MutableStateFlow(TvConnectionState())
     override val connectionState: StateFlow<TvConnectionState> = mutableConnectionState.asStateFlow()
@@ -198,6 +201,7 @@ internal abstract class LanRemoteController<S : LanRemoteController.Session> : R
                 supportedFeatures = supportedFeatures(device),
                 installedApps = opened.installedApps,
             )
+            waitingCommands.take().forEach { outgoing.trySend(OutgoingAction(opened, it, HoldStage.NONE)) }
         }
     }
 
@@ -208,6 +212,7 @@ internal abstract class LanRemoteController<S : LanRemoteController.Session> : R
     private fun resetLocked(): S? {
         connectionGeneration += 1
         waking = false
+        waitingCommands.clear()
         clearHoldLocked()
         reconnectJob?.cancel()
         reconnectJob = null
@@ -233,6 +238,7 @@ internal abstract class LanRemoteController<S : LanRemoteController.Session> : R
                         phase = TvConnectionPhase.DISCONNECTED,
                         device = device,
                         message = "${device.name} is off.",
+                        turnedOffAt = powerOffRequestedAt,
                     )
                 }
                 else -> {
@@ -269,6 +275,7 @@ internal abstract class LanRemoteController<S : LanRemoteController.Session> : R
                 phase = TvConnectionPhase.DISCONNECTED,
                 device = current.device,
                 message = "${current.device.name} is off.",
+                turnedOffAt = powerOffRequestedAt,
             )
         }
         current.close()
@@ -333,14 +340,21 @@ internal abstract class LanRemoteController<S : LanRemoteController.Session> : R
             val device = lastDevice
             if (command == RemoteCommand.Power && device != null) {
                 wake(device)
-            } else {
-                emitMessage("Connect to a paired TV before sending commands.")
+            } else if (!waitForConnection(command)) {
+                emitMessage(NO_TV_CONNECTED)
             }
             return
         }
         if (outgoing.trySend(OutgoingAction(current, command, HoldStage.NONE)).isFailure) {
             emitMessage("The command could not be queued.")
         }
+    }
+
+    /** Holds [command] for the connection being restored; false if nothing is reconnecting. */
+    private fun waitForConnection(command: RemoteCommand): Boolean {
+        if (mutableConnectionState.value.phase != TvConnectionPhase.CONNECTING) return false
+        waitingCommands.add(command)
+        return true
     }
 
     override fun startHolding(command: RemoteCommand, holdId: Long) {
@@ -350,7 +364,7 @@ internal abstract class LanRemoteController<S : LanRemoteController.Session> : R
         }
         synchronized(lock) {
             val current = session ?: run {
-                emitMessage("Connect to a paired TV before sending commands.")
+                if (!waitForConnection(command)) emitMessage(NO_TV_CONNECTED)
                 return
             }
             releaseHeldKeyLocked()
@@ -494,6 +508,7 @@ internal abstract class LanRemoteController<S : LanRemoteController.Session> : R
     }
 
     private fun setError(message: String, device: TvDevice? = null, needsPairing: Boolean = false) {
+        waitingCommands.clear()
         mutableConnectionState.value = TvConnectionState(
             phase = TvConnectionPhase.ERROR,
             device = device ?: mutableConnectionState.value.device,

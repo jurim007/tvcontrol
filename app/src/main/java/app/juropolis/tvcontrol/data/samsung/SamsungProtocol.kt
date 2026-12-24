@@ -123,6 +123,8 @@ internal object SamsungProtocol {
         val model: String?,
         /** The device UDN, which stays the same when the TV's IP address changes. */
         val id: String? = null,
+        /** Whether the TV is on rather than in standby, or null on models that don't say. */
+        val isOn: Boolean? = null,
     )
 
     /** Reads `GET /api/v2/`, which Tizen TVs answer with a `device` object. */
@@ -140,6 +142,7 @@ internal object SamsungProtocol {
             model = device.optString("modelName").takeIf(String::isNotBlank),
             // Home Assistant identifies Samsung TVs the same way: device.udn, else the top-level id.
             id = normalizeDeviceId(device.optString("udn").ifBlank { json.optString("id") }),
+            isOn = device.optString("PowerState").takeIf(String::isNotBlank)?.equals("on", ignoreCase = true),
         )
     }
 

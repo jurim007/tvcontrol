@@ -1,5 +1,7 @@
 package app.juropolis.tvcontrol.data.webos
 
+import app.juropolis.tvcontrol.data.NO_TV_CONNECTED
+import app.juropolis.tvcontrol.data.WaitingCommands
 import app.juropolis.tvcontrol.data.net.connectionFailureMessage
 import android.content.Context
 import android.os.SystemClock
@@ -45,6 +47,7 @@ class WebOsRemoteController(context: Context) : RemoteController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val discovery = WebOsDiscovery(context, scope)
     private val outgoing = Channel<OutgoingAction>(Channel.BUFFERED)
+    private val waitingCommands = WaitingCommands()
 
     private val mutableConnectionState = MutableStateFlow(TvConnectionState())
     override val connectionState: StateFlow<TvConnectionState> = mutableConnectionState.asStateFlow()
@@ -224,7 +227,8 @@ class WebOsRemoteController(context: Context) : RemoteController {
                 connectingSockets -= main
                 connectingSockets -= inputSocket
                 if (generation != connectionGeneration) return
-                session = Session(device, main, inputSocket, apps)
+                val opened = Session(device, main, inputSocket, apps)
+                session = opened
                 connected = true
                 reconnectJob = null
                 Log.i(TAG, "Connected to ${device.name}")
@@ -234,6 +238,7 @@ class WebOsRemoteController(context: Context) : RemoteController {
                     supportedFeatures = SUPPORTED_FEATURES,
                     installedApps = apps,
                 )
+                waitingCommands.take().forEach { outgoing.trySend(OutgoingAction(opened, it)) }
             }
         } finally {
             if (!connected) {
@@ -255,6 +260,7 @@ class WebOsRemoteController(context: Context) : RemoteController {
     private fun resetLocked(): List<WebOsSocket> {
         connectionGeneration += 1
         waking = false
+        waitingCommands.clear()
         clearHoldLocked()
         reconnectJob?.cancel()
         reconnectJob = null
@@ -307,6 +313,7 @@ class WebOsRemoteController(context: Context) : RemoteController {
                         phase = TvConnectionPhase.DISCONNECTED,
                         device = device,
                         message = "${device.name} is off.",
+                        turnedOffAt = powerOffRequestedAt,
                     )
                 }
                 else -> {
@@ -360,14 +367,21 @@ class WebOsRemoteController(context: Context) : RemoteController {
             val device = lastDevice
             if (command == RemoteCommand.Power && device != null) {
                 wake(device)
-            } else {
-                emitMessage("Connect to a paired TV before sending commands.")
+            } else if (!waitForConnection(command)) {
+                emitMessage(NO_TV_CONNECTED)
             }
             return
         }
         if (outgoing.trySend(OutgoingAction(current, command)).isFailure) {
             emitMessage("The command could not be queued.")
         }
+    }
+
+    /** Holds [command] for the connection being restored; false if nothing is reconnecting. */
+    private fun waitForConnection(command: RemoteCommand): Boolean {
+        if (mutableConnectionState.value.phase != TvConnectionPhase.CONNECTING) return false
+        waitingCommands.add(command)
+        return true
     }
 
     override fun startHolding(command: RemoteCommand, holdId: Long) {
@@ -377,7 +391,7 @@ class WebOsRemoteController(context: Context) : RemoteController {
         }
         synchronized(lock) {
             val current = session ?: run {
-                emitMessage("Connect to a paired TV before sending commands.")
+                if (!waitForConnection(command)) emitMessage(NO_TV_CONNECTED)
                 return
             }
             clearHoldLocked()
@@ -482,6 +496,7 @@ class WebOsRemoteController(context: Context) : RemoteController {
                 phase = TvConnectionPhase.DISCONNECTED,
                 device = session.device,
                 message = "${session.device.name} is off.",
+                turnedOffAt = powerOffRequestedAt,
             )
             true
         }
@@ -746,6 +761,7 @@ class WebOsRemoteController(context: Context) : RemoteController {
     }
 
     private fun setError(message: String, device: TvDevice? = null, needsPairing: Boolean = false) {
+        waitingCommands.clear()
         mutableConnectionState.value = TvConnectionState(
             phase = TvConnectionPhase.ERROR,
             device = device ?: mutableConnectionState.value.device,
